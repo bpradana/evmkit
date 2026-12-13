@@ -27,7 +27,7 @@ func TestJournalValidatesAndRedactsStoreURL(t *testing.T) {
 			"-rpc is required",
 		},
 	} {
-		err := manageJournal(t.Context(), tc.args)
+		err := run(t.Context(), append([]string{"journal"}, tc.args...))
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret") {
 			t.Errorf("manageJournal(%v) = %v", tc.args, err)
 		}

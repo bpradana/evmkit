@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
+	"io"
 	"math/big"
 	"os"
 	"time"
@@ -15,26 +15,32 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/spf13/cobra"
 )
 
-func doctor(ctx context.Context, args []string) error {
-	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
+func newDoctorCommand() *cobra.Command {
+	var timeout time.Duration
 
-	timeout := flags.Duration("timeout", 15*time.Second, "timeout for the diagnostic session")
-	if err := flags.Parse(args); err != nil {
-		return err
+	cmd := &cobra.Command{
+		Use:   "doctor RPC_URL",
+		Short: "Diagnose an EVM RPC endpoint",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return doctor(cmd.Context(), cmd.OutOrStdout(), args[0], timeout)
+		},
 	}
+	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Second, "Timeout for the diagnostic session")
 
-	if flags.NArg() != 1 {
-		return errors.New("usage: evmkit doctor RPC_URL")
-	}
+	return cmd
+}
 
-	ctx, cancel := context.WithTimeout(ctx, *timeout)
+func doctor(ctx context.Context, out io.Writer, endpoint string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	start := time.Now()
 
-	c, err := evmkit.Dial(ctx, flags.Arg(0), evmkit.WithReadOnly(), evmkit.WithRetry(0, nil))
+	c, err := evmkit.Dial(ctx, endpoint, evmkit.WithReadOnly(), evmkit.WithRetry(0, nil))
 	if err != nil {
 		return err
 	}
@@ -62,27 +68,42 @@ func doctor(ctx context.Context, args []string) error {
 	}
 
 	archive := c.RPC().CallContext(ctx, &archived, "eth_getBalance", common.Address{}, hexutil.EncodeUint64(old)) == nil
-	fmt.Printf("Chain: %s (%d)\nHead: %d\nConnect: %s\nPending blocks: %t\nTrace calls: %t\nHistorical state at %d: %t\n", c.Chain().Name, c.ChainID(), head, connect, pending, debug, old, archive)
-	fmt.Printf("\nConfig\n  ChainID: %d\n  RPC: [your endpoint]\n  Mode: read_only\n", c.ChainID())
+	_, err = fmt.Fprintf(out, "Chain: %s (%d)\nHead: %d\nConnect: %s\nPending blocks: %t\nTrace calls: %t\nHistorical state at %d: %t\n\nConfig\n  ChainID: %d\n  RPC: [your endpoint]\n  Mode: read_only\n",
+		c.Chain().Name, c.ChainID(), head, connect, pending, debug, old, archive, c.ChainID(),
+	)
 
-	return nil
+	return err
 }
 
-func inspectTx(ctx context.Context, args []string) error {
-	flags := flag.NewFlagSet("tx", flag.ContinueOnError)
-	endpoint := flags.String("rpc", os.Getenv("EVM_RPC"), "RPC URL")
-	abiPath := flags.String("abi", "", "ABI JSON or artifact")
+func newTxCommand() *cobra.Command {
+	var (
+		endpoint string
+		abiPath  string
+		trace    bool
+	)
 
-	trace := flags.Bool("trace", false, "include provider debug trace")
-	if err := flags.Parse(args); err != nil {
-		return err
+	cmd := &cobra.Command{
+		Use:   "tx HASH",
+		Short: "Inspect an EVM transaction",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return inspectTx(cmd.Context(), cmd.OutOrStdout(), args[0], endpoint, abiPath, trace)
+		},
+	}
+	flags := cmd.Flags()
+	flags.StringVar(&endpoint, "rpc", os.Getenv("EVM_RPC"), "RPC URL")
+	flags.StringVar(&abiPath, "abi", "", "ABI JSON or artifact")
+	flags.BoolVar(&trace, "trace", false, "Include provider debug trace")
+
+	return cmd
+}
+
+func inspectTx(ctx context.Context, out io.Writer, hashArg, endpoint, abiPath string, trace bool) error {
+	if endpoint == "" {
+		return errors.New("tx: --rpc or EVM_RPC is required")
 	}
 
-	if flags.NArg() != 1 || *endpoint == "" {
-		return errors.New("usage: evmkit tx -rpc RPC_URL [-abi PATH] [-trace] HASH")
-	}
-
-	hashBytes, err := hexutil.Decode(flags.Arg(0))
+	hashBytes, err := hexutil.Decode(hashArg)
 	if err != nil || len(hashBytes) != common.HashLength {
 		return errors.New("expected a 32-byte transaction hash")
 	}
@@ -92,7 +113,7 @@ func inspectTx(ctx context.Context, args []string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 
-	c, err := evmkit.Dial(ctx, *endpoint, evmkit.WithReadOnly())
+	c, err := evmkit.Dial(ctx, endpoint, evmkit.WithReadOnly())
 	if err != nil {
 		return err
 	}
@@ -122,8 +143,8 @@ func inspectTx(ctx context.Context, args []string) error {
 		result["receipt"] = receipt
 	}
 
-	if *abiPath != "" && len(tx.Data()) >= 4 {
-		file, err := os.Open(*abiPath)
+	if abiPath != "" && len(tx.Data()) >= 4 {
+		file, err := os.Open(abiPath)
 		if err != nil {
 			return err
 		}
@@ -149,7 +170,7 @@ func inspectTx(ctx context.Context, args []string) error {
 		result["method"], result["arguments"] = method.Sig, inputs
 	}
 
-	if *trace {
+	if trace {
 		var trace json.RawMessage
 		if err := c.RPC().CallContext(ctx, &trace, "debug_traceTransaction", hash, map[string]string{"tracer": "callTracer"}); err != nil {
 			return err
@@ -158,7 +179,7 @@ func inspectTx(ctx context.Context, args []string) error {
 		result["trace"] = trace
 	}
 
-	output := json.NewEncoder(os.Stdout)
+	output := json.NewEncoder(out)
 	output.SetIndent("", "  ")
 
 	return output.Encode(result)

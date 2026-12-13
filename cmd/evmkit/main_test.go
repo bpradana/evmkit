@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,23 +14,23 @@ func TestCommandRouting(t *testing.T) {
 	}{
 		{
 			nil,
-			"usage",
+			"a subcommand is required",
 		}, {
 			[]string{"unrecognized"},
 			"unknown command",
 		}, {
 			[]string{"gen"},
-			"requires -abi",
+			"requires --abi",
 		},
 		{
 			[]string{"doctor"},
-			"doctor RPC_URL",
+			"accepts 1 arg(s)",
 		}, {
 			[]string{"tx"},
-			"usage",
+			"accepts 1 arg(s)",
 		}, {
 			[]string{"journal", "missing"},
-			"expected ls or repair",
+			"unknown command",
 		},
 	} {
 		if err := run(t.Context(), tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -38,5 +40,29 @@ func TestCommandRouting(t *testing.T) {
 
 	if err := run(t.Context(), []string{"help"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCobraHelpAndLegacyFlags(t *testing.T) {
+	root := newRootCommand()
+
+	var output bytes.Buffer
+
+	root.SetOut(&output)
+	root.SetArgs([]string{"journal", "repair", "--help"})
+
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(output.String(), "--key-env") || !strings.Contains(output.String(), "--chain-id") {
+		t.Fatalf("missing local or inherited flags: %s", output.String())
+	}
+
+	args := []string{"gen", "-abi", "-input.json", "-pkg=vault", "-check", "--", "-watch"}
+	want := []string{"gen", "--abi", "-input.json", "--pkg=vault", "--check", "--", "-watch"}
+
+	if got := normalizeLegacyFlags(newRootCommand(), args); !slices.Equal(got, want) {
+		t.Fatalf("normalized flags = %v, want %v", got, want)
 	}
 }

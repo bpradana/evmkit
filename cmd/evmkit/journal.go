@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
+	"io"
 	"os"
 	"time"
 
@@ -12,35 +12,68 @@ import (
 	"github.com/bpradana/evmkit/journal"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/redis/go-redis/v9"
+	"github.com/spf13/cobra"
 )
 
-func manageJournal(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: evmkit journal <ls|repair> [flags]")
+type journalOptions struct {
+	storeURL string
+	prefix   string
+	chainID  uint64
+}
+
+func newJournalCommand() *cobra.Command {
+	var (
+		opts     journalOptions
+		sender   string
+		endpoint string
+		keyName  string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "journal",
+		Short: "Inspect or repair a Redis transaction journal",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return errors.New("journal: expected ls or repair")
+		},
+	}
+	flags := cmd.PersistentFlags()
+	flags.StringVar(&opts.storeURL, "store", os.Getenv("EVM_JOURNAL"), "Redis URL")
+	flags.StringVar(&opts.prefix, "prefix", "evmkit", "Redis journal prefix")
+	flags.Uint64Var(&opts.chainID, "chain-id", 0, "Journal chain ID")
+
+	list := &cobra.Command{
+		Use:   "ls",
+		Short: "List unresolved journal transactions",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return listJournal(cmd.Context(), cmd.OutOrStdout(), opts, sender)
+		},
+	}
+	list.Flags().StringVar(&sender, "from", "", "Sender address")
+
+	repair := &cobra.Command{
+		Use:   "repair",
+		Short: "Repair unresolved journal transactions",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return repairJournal(cmd.Context(), opts, endpoint, keyName)
+		},
+	}
+	repair.Flags().StringVar(&endpoint, "rpc", os.Getenv("EVM_RPC"), "RPC URL")
+	repair.Flags().StringVar(&keyName, "key-env", "PRIVATE_KEY", "Private-key environment variable name")
+
+	cmd.AddCommand(list, repair)
+
+	return cmd
+}
+
+func (o journalOptions) withStore(ctx context.Context, action func(context.Context, *journal.RedisStore) error) error {
+	if o.storeURL == "" || o.chainID == 0 {
+		return errors.New("journal: --store and --chain-id are required")
 	}
 
-	operation := args[0]
-	if operation != "ls" && operation != "repair" {
-		return errors.New("journal: expected ls or repair")
-	}
-
-	flags := flag.NewFlagSet("journal "+operation, flag.ContinueOnError)
-	storeURL := flags.String("store", os.Getenv("EVM_JOURNAL"), "Redis URL")
-	prefix := flags.String("prefix", "evmkit", "Redis journal prefix")
-	sender := flags.String("from", "", "sender address for ls")
-	chainID := flags.Uint64("chain-id", 0, "journal chain ID")
-	endpoint := flags.String("rpc", os.Getenv("EVM_RPC"), "RPC URL for repair")
-
-	keyName := flags.String("key-env", "PRIVATE_KEY", "private-key variable name for repair")
-	if err := flags.Parse(args[1:]); err != nil {
-		return err
-	}
-
-	if *storeURL == "" || *chainID == 0 {
-		return errors.New("journal: -store and -chain-id are required")
-	}
-
-	config, err := redis.ParseURL(*storeURL)
+	config, err := redis.ParseURL(o.storeURL)
 	if err != nil {
 		return errors.New("journal: expected a redis:// or rediss:// store URL")
 	}
@@ -50,13 +83,15 @@ func manageJournal(ctx context.Context, args []string) error {
 		_ = backend.Close()
 	}()
 
-	store := journal.Redis(backend, *prefix, *chainID)
-
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	if operation == "ls" {
-		address, err := evmkit.ParseAddress(*sender)
+	return action(ctx, journal.Redis(backend, o.prefix, o.chainID))
+}
+
+func listJournal(ctx context.Context, output io.Writer, opts journalOptions, sender string) error {
+	return opts.withStore(ctx, func(ctx context.Context, store *journal.RedisStore) error {
+		address, err := evmkit.ParseAddress(sender)
 		if err != nil {
 			return err
 		}
@@ -75,37 +110,41 @@ func manageJournal(ctx context.Context, args []string) error {
 		rows := make([]row, 0, len(entries))
 		for _, entry := range entries {
 			rows = append(rows, row{
-				entry.Hash,
-				entry.Nonce,
-				entry.State,
+				Hash:  entry.Hash,
+				Nonce: entry.Nonce,
+				State: entry.State,
 			})
 		}
 
-		out := json.NewEncoder(os.Stdout)
+		out := json.NewEncoder(output)
 		out.SetIndent("", "  ")
 
 		return out.Encode(rows)
-	}
+	})
+}
 
-	if *endpoint == "" {
-		return errors.New("journal repair: -rpc is required")
-	}
+func repairJournal(ctx context.Context, opts journalOptions, endpoint, keyName string) error {
+	return opts.withStore(ctx, func(ctx context.Context, store *journal.RedisStore) error {
+		if endpoint == "" {
+			return errors.New("journal repair: --rpc is required")
+		}
 
-	signer, err := evmkit.PrivateKeyFromEnv(*keyName)
-	if err != nil {
-		return err
-	}
+		signer, err := evmkit.PrivateKeyFromEnv(keyName)
+		if err != nil {
+			return err
+		}
 
-	c, err := evmkit.NewFromConfig(ctx, evmkit.Config{
-		RPC:     []string{*endpoint},
-		ChainID: *chainID,
-	}, evmkit.WithJournal(store))
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = c.Close()
-	}()
+		c, err := evmkit.NewFromConfig(ctx, evmkit.Config{
+			RPC:     []string{endpoint},
+			ChainID: opts.chainID,
+		}, evmkit.WithJournal(store))
+		if err != nil {
+			return err
+		}
+		defer func() {
+			_ = c.Close()
+		}()
 
-	return c.WithSigner(signer).Repair(ctx)
+		return c.WithSigner(signer).Repair(ctx)
+	})
 }

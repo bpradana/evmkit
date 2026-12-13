@@ -18,12 +18,12 @@ func TestGeneratorWritesStableBindingsAndDetectsStaleOutput(t *testing.T) {
 
 	dest := filepath.Join(tmp, "out")
 
-	args := []string{"-abi", source, "-pkg", "counter", "-out", dest}
-	if err := generate(t.Context(), args); err != nil {
+	args := []string{"gen", "--abi", source, "--pkg", "counter", "--out", dest}
+	if err := run(t.Context(), args); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := generate(t.Context(), append(args, "-check")); err != nil {
+	if err := run(t.Context(), append(args, "--check")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -38,7 +38,7 @@ func TestGeneratorWritesStableBindingsAndDetectsStaleOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = generate(t.Context(), append(args, "-check")); err == nil || !strings.Contains(err.Error(), "stale") {
+	if err = run(t.Context(), append(args, "--check")); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("check error = %v", err)
 	}
 

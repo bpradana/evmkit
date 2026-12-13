@@ -69,7 +69,7 @@ go install github.com/bpradana/evmkit/cmd/evmkit@latest
 With your Go binary directory on `PATH`, run the generator from your contract project. The input and output paths are relative to that directory.
 
 ```sh
-evmkit gen -abi ./out/Vault.sol/Vault.json -pkg vault -out ./bindings/vault
+evmkit gen --abi ./out/Vault.sol/Vault.json --pkg vault --out ./bindings/vault
 ```
 
 See the [CLI guide](docs/cli.md) for locating the executable, pinning the version, and checking generated bindings in CI.

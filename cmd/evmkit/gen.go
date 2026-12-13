@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,65 +15,86 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/abigen"
+	"github.com/spf13/cobra"
 )
 
-func generate(ctx context.Context, args []string) error {
-	flags := flag.NewFlagSet("gen", flag.ContinueOnError)
-	input := flags.String("abi", "", "ABI JSON, Foundry/Hardhat artifact, or Solidity source")
-	pkg := flags.String("pkg", "", "generated Go package")
-	name := flags.String("type", "", "Go binding type name")
-	out := flags.String("out", "", "output directory (defaults to the working directory)")
-	check := flags.Bool("check", false, "report stale generated code without writing")
-	watch := flags.Bool("watch", false, "regenerate when the input changes")
+type genOptions struct {
+	input string
+	pkg   string
+	name  string
+	out   string
+	check bool
+	watch bool
+	geth  bool
+}
 
-	geth := flags.Bool("geth", false, "generate standard go-ethereum bindings instead")
-	if err := flags.Parse(args); err != nil {
-		return err
+func newGenCommand() *cobra.Command {
+	var opts genOptions
+
+	cmd := &cobra.Command{
+		Use:   "gen",
+		Short: "Generate Go bindings from a contract ABI",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return generate(cmd.Context(), cmd.ErrOrStderr(), opts)
+		},
+	}
+	flags := cmd.Flags()
+	flags.StringVar(&opts.input, "abi", "", "ABI JSON, Foundry/Hardhat artifact, or Solidity source")
+	flags.StringVar(&opts.pkg, "pkg", "", "Generated Go package")
+	flags.StringVar(&opts.name, "type", "", "Go binding type name for --geth")
+	flags.StringVar(&opts.out, "out", "", "Output directory (defaults to the working directory)")
+	flags.BoolVar(&opts.check, "check", false, "Report stale generated code without writing")
+	flags.BoolVar(&opts.watch, "watch", false, "Regenerate when the input changes")
+	flags.BoolVar(&opts.geth, "geth", false, "Generate standard go-ethereum bindings")
+
+	return cmd
+}
+
+func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
+	if opts.input == "" || !token.IsIdentifier(opts.pkg) {
+		return errors.New("gen requires --abi and a valid --pkg")
 	}
 
-	if *input == "" || !token.IsIdentifier(*pkg) {
-		return errors.New("gen requires -abi and a valid -pkg")
+	if opts.check && opts.watch {
+		return errors.New("gen: --check and --watch are mutually exclusive")
 	}
 
-	if *check && *watch {
-		return errors.New("gen: -check and -watch are mutually exclusive")
-	}
-
-	if *name == "" {
-		stem := strings.TrimSuffix(filepath.Base(*input), filepath.Ext(*input))
+	if opts.name == "" {
+		stem := strings.TrimSuffix(filepath.Base(opts.input), filepath.Ext(opts.input))
 		if stem != "" {
-			*name = strings.ToUpper(stem[:1]) + stem[1:]
+			opts.name = strings.ToUpper(stem[:1]) + stem[1:]
 		}
 	}
 
-	if *geth && (!token.IsIdentifier(*name) || !token.IsExported(*name)) {
-		return errors.New("gen: provide an exported Go identifier with -type")
+	if opts.geth && (!token.IsIdentifier(opts.name) || !token.IsExported(opts.name)) {
+		return errors.New("gen: provide an exported Go identifier with --type")
 	}
 
-	path := filepath.Join(*out, "bindings.go")
+	path := filepath.Join(opts.out, "bindings.go")
 
 	var previous []byte
 
 	once := func() error {
-		src, err := os.ReadFile(*input)
+		src, err := os.ReadFile(opts.input)
 		if err != nil {
 			return err
 		}
 
-		if *watch && bytes.Equal(src, previous) {
+		if opts.watch && bytes.Equal(src, previous) {
 			return nil
 		}
 
-		spec, bin, err := artifact(ctx, *input, src)
+		spec, bin, err := artifact(ctx, opts.input, src)
 		if err != nil {
 			return err
 		}
 
 		var result string
-		if *geth {
-			result, err = abigen.Bind([]string{*name}, []string{spec}, []string{bin}, nil, *pkg, nil, nil)
+		if opts.geth {
+			result, err = abigen.Bind([]string{opts.name}, []string{spec}, []string{bin}, nil, opts.pkg, nil, nil)
 		} else {
-			result, err = nativeBinding(*pkg, spec, bin)
+			result, err = nativeBinding(opts.pkg, spec, bin)
 		}
 
 		if err != nil {
@@ -88,7 +109,7 @@ func generate(ctx context.Context, args []string) error {
 			return nil
 		}
 
-		if *check {
+		if opts.check {
 			return fmt.Errorf("%s is stale; run evmkit gen again", path)
 		}
 
@@ -127,7 +148,7 @@ func generate(ctx context.Context, args []string) error {
 		return err
 	}
 
-	if !*watch {
+	if !opts.watch {
 		return nil
 	}
 
@@ -140,7 +161,7 @@ func generate(ctx context.Context, args []string) error {
 			return nil
 		case <-ticker.C:
 			if err := once(); err != nil {
-				fmt.Fprintln(os.Stderr, "evmkit gen:", err)
+				_, _ = fmt.Fprintln(stderr, "evmkit gen:", err)
 			}
 		}
 	}

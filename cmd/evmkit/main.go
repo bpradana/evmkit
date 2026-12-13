@@ -3,10 +3,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 func main() {
@@ -20,23 +23,72 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: evmkit <gen|doctor|tx|journal> [flags]")
+	root := newRootCommand()
+	root.SetArgs(normalizeLegacyFlags(root, args))
+
+	return root.ExecuteContext(ctx)
+}
+
+func newRootCommand() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "evmkit",
+		Short:         "Work with EVM chains, transactions, and contract bindings",
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args:          cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return fmt.Errorf("a subcommand is required; see %s --help", cmd.CommandPath())
+		},
 	}
 
-	switch args[0] {
-	case "gen":
-		return generate(ctx, args[1:])
-	case "doctor":
-		return doctor(ctx, args[1:])
-	case "journal":
-		return manageJournal(ctx, args[1:])
-	case "tx":
-		return inspectTx(ctx, args[1:])
-	case "-h", "--help", "help":
-		fmt.Println("Usage: evmkit <gen|doctor|tx|journal> [flags]")
-		return nil
-	default:
-		return fmt.Errorf("unknown command %q", args[0])
+	root.AddCommand(newGenCommand(), newDoctorCommand(), newTxCommand(), newJournalCommand())
+
+	return root
+}
+
+// normalizeLegacyFlags keeps the documented single-dash long flags accepted by
+// the old CLI. Short flags and values are left for Cobra to parse.
+func normalizeLegacyFlags(root *cobra.Command, args []string) []string {
+	cmd, _, err := root.Find(args)
+	if err != nil {
+		return args
 	}
+
+	flags, inherited := cmd.Flags(), cmd.InheritedFlags()
+
+	normalized := slices.Clone(args)
+
+	for i := 0; i < len(normalized); i++ {
+		arg := normalized[i]
+		if arg == "--" {
+			break
+		}
+
+		name, isFlag := strings.CutPrefix(arg, "-")
+		if !isFlag {
+			continue
+		}
+
+		name, long := strings.CutPrefix(name, "-")
+		name, _, inline := strings.Cut(name, "=")
+
+		flag := flags.Lookup(name)
+		if flag == nil {
+			flag = inherited.Lookup(name)
+		}
+
+		if flag == nil {
+			continue
+		}
+
+		if !long && len(name) > 1 {
+			normalized[i] = "-" + arg
+		}
+
+		if !inline && flag.NoOptDefVal == "" {
+			i++
+		}
+	}
+
+	return normalized
 }

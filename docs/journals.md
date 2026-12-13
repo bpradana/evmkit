@@ -69,7 +69,7 @@ defer func() {
 }()
 ```
 
-Pass a constructed store with `WithJournal`. The `evmkit journal` CLI separately accepts a Redis URL through `-store` or `EVM_JOURNAL`. [CLI reference](cli.md#inspect-or-repair-a-redis-journal)
+Pass a constructed store with `WithJournal`. The `evmkit journal` CLI separately accepts a Redis URL through `--store` or `EVM_JOURNAL`. [CLI reference](cli.md#inspect-or-repair-a-redis-journal)
 
 ## Recover after an interruption
 
