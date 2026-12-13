@@ -90,7 +90,7 @@ For a real payment, use a funded testnet signer first. Persist the payment ID an
 | --- | --- |
 | Read balances, blocks, receipts, or ENS names | [Getting started](docs/getting-started.md) |
 | Route RPC calls across multiple providers | [Configuration and routing](docs/configuration.md) |
-| Read ERC-20 balances or send token transfers | [Contracts and tokens](docs/contracts.md) |
+| Read and transfer tokens, wrap native currency, or use tokenized vaults | [Contracts and tokens](docs/contracts.md) |
 | Decode a custom contract or generate bindings | [Contracts and tokens](docs/contracts.md) · [CLI](docs/cli.md) |
 | Backfill logs and resume an event consumer | [Event streams and checkpoints](docs/events.md) |
 | Handle uncertain broadcasts and cancellation | [Transactions and recovery](docs/transactions.md) |

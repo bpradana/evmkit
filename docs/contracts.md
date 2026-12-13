@@ -45,6 +45,81 @@ fmt.Println(receipt.TxHash)
 
 Use `tokens.ERC721` for unique token IDs and `tokens.ERC1155` for balances per ID. Their writers expose applicable safe transfer and operator approval methods. A receiving contract must support the relevant receiver interface for safe transfers.
 
+## Read and transact with ERC-4626 vaults
+
+Bind the vault contract with `tokens.ERC4626(client, vaultAddress)`. `Asset` returns the underlying ERC-20 token address, and `TotalAssets` returns the assets managed by the vault. Inherited ERC-20 reads such as `BalanceOf`, `Decimals`, and `Parse` apply to **vault shares**. To parse an asset amount, use the ERC-20 reader for the address returned by `Asset`.
+
+| Operation | Input limits | Estimate before sending |
+| --- | --- | --- |
+| `Deposit(assets, receiver)` | `MaxDeposit(receiver)`, in assets | `PreviewDeposit(assets)` returns shares |
+| `Mint(shares, receiver)` | `MaxMint(receiver)`, in shares | `PreviewMint(shares)` returns assets required |
+| `Withdraw(assets, receiver, owner)` | `MaxWithdraw(owner)`, in assets | `PreviewWithdraw(assets)` returns shares required |
+| `Redeem(shares, receiver, owner)` | `MaxRedeem(owner)`, in shares | `PreviewRedeem(shares)` returns assets |
+
+Each write takes a context first and accepts evmkit transaction options after the arguments. `ConvertToAssets` and `ConvertToShares` show fee-exclusive conversions. Vault previews include operation-specific fees, and their results can change before mining. The standard write methods have no transaction-level minimum output or maximum input. Use a suitable vault entry point or a router when a trade needs an enforced slippage bound.
+
+Give the vault enough allowance on the underlying token before depositing or minting. For a withdrawal or redemption on someone else’s behalf, the signer typically needs an allowance on that owner’s vault shares. Use `vault.WithWallet(wallet).Shares()` to access the ERC-20 writer for share approvals and transfers.
+
+```go
+vault := tokens.ERC4626(client, vaultAddress)
+
+assetAddress, err := vault.Asset(ctx)
+if err != nil {
+	return err
+}
+
+asset := tokens.ERC20(client, assetAddress)
+
+amount, err := asset.Parse(ctx, "10")
+if err != nil {
+	return err
+}
+
+approval := asset.WithWallet(wallet).EnsureAllowance(ctx, vaultAddress, amount)
+if _, err := approval.Wait(ctx); err != nil {
+	return err
+}
+
+_, err = vault.WithWallet(wallet).Deposit(ctx, amount, receiver, evmkit.Key(depositID)).Wait(ctx)
+return err
+```
+
+## Wrap and unwrap native currency
+
+Use `tokens.WrappedNative(client, wrappedAddress)` with the WETH9-compatible contract for your network. Supply its address explicitly. Read balances with the usual ERC-20 methods. Call `Deposit` with the native amount to send that value to the wrapper. Call `Withdraw` with the wrapped token amount to unwrap the signer’s balance and return native currency to the signer.
+
+```go
+wrapped := tokens.WrappedNative(client, wrappedAddress).WithWallet(wallet)
+
+pending := wrapped.Deposit(ctx, units.Ether("0.1"), evmkit.Key(wrapID))
+if _, err := pending.Wait(ctx); err != nil {
+	return err
+}
+```
+
+This example assumes ETH as the native currency. Use the network’s smallest native unit for `Deposit` and the wrapped contract’s units for `Withdraw`.
+
+## Read and transfer ERC-6909 token IDs
+
+ERC-6909 tracks balances and allowances by token ID. Use `tokens.ERC6909(client, tokenAddress)` with the deployed multi-token contract address. Supply IDs and amounts as unsigned integers with `*big.Int`, including ID zero. `BalanceOf` and `Allowance` take an explicit ID. Per-ID approvals affect only one token ID, while `SetOperator` applies to all of the owner’s IDs.
+
+```go
+token := tokens.ERC6909(client, tokenAddress)
+id := big.NewInt(7)
+
+balance, err := token.BalanceOf(ctx, owner, id)
+if err != nil {
+	return err
+}
+
+fmt.Println(balance)
+
+_, err = token.WithWallet(wallet).Transfer(ctx, recipient, id, big.NewInt(2)).Wait(ctx)
+return err
+```
+
+Amounts are raw units for that specific ID. Use `TransferFrom` when acting on behalf of a different owner with a per-ID allowance or operator permission.
+
 ## Read a custom ABI
 
 Use `contract.FromABI` to load ABI JSON, a contract artifact containing an `abi` field, or supported human-readable signatures. Use `MustFromABI` for embedded ABI text when a parse failure should stop startup. Prefer JSON for tuples and complex events.
