@@ -1,0 +1,59 @@
+package tokens
+
+import (
+	"math/big"
+	"testing"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/evmtest"
+	"github.com/ethereum/go-ethereum/common"
+)
+
+func TestERC20AmountsAndAllowanceSkip(t *testing.T) {
+	fake := new(evmtest.FakeRPC)
+	fake.On("eth_chainId").Return("0x1")
+	fake.On("eth_call").Return("0x0000000000000000000000000000000000000000000000000000000000000006")
+	fake.On("eth_call").Return("0x0000000000000000000000000000000000000000000000000000000000000064")
+
+	c, err := evmkit.Dial(t.Context(), "http://mock.invalid", evmkit.WithTransport(fake))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = c.Close()
+	})
+
+	token := ERC20(c, common.HexToAddress("0x1"))
+
+	amount, err := token.Parse(t.Context(), "25.50")
+	if err != nil || amount.Int64() != 25500000 {
+		t.Fatalf("parsed = %v, %v", amount, err)
+	}
+
+	if got, err := token.Format(t.Context(), amount); got != "25.5" || err != nil {
+		t.Fatalf("formatted = %q, %v", got, err)
+	}
+
+	w := token.WithWallet(c.WithSigner(nil))
+	if r, err := w.EnsureAllowance(t.Context(), common.HexToAddress("0x2"), big.NewInt(100)).Wait(t.Context()); r != nil || err != nil {
+		t.Fatalf("allowance no-op = %v, %v", r, err)
+	}
+
+	for _, request := range fake.Requests() {
+		if request.Method == "eth_sendRawTransaction" {
+			t.Fatal("sufficient allowance triggered a send")
+		}
+	}
+
+	if err := w.Transfer(t.Context(), common.Address{}, big.NewInt(-1)).Err(); err == nil {
+		t.Fatal("negative amount accepted")
+	}
+
+	maximum := Unlimited()
+	maximum.SetInt64(1)
+
+	if Unlimited().BitLen() != 256 {
+		t.Fatal("Unlimited returned shared mutable state")
+	}
+}

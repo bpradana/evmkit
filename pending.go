@@ -1,0 +1,605 @@
+package evmkit
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"time"
+
+	ethereum "github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+)
+
+// Pending represents a submitted, prepared, simulated, or failed transaction.
+type Pending struct {
+	w     *Wallet
+	tx    *types.Transaction
+	entry Entry
+	dry   bool
+	err   error
+}
+
+// Failed returns a Pending that reports err. Bindings use it for encoding failures.
+func Failed(err error) *Pending {
+	return &Pending{
+		err: err,
+	}
+}
+
+// Completed returns a successful no-op, for cases such as sufficient allowance.
+func Completed() *Pending {
+	return &Pending{}
+}
+
+// Hash returns the signed hash, if available, and any submission error.
+func (p *Pending) Hash() (common.Hash, error) {
+	if p.tx == nil {
+		return common.Hash{}, p.err
+	}
+
+	return p.tx.Hash(), p.err
+}
+
+// Nonce returns the signed transaction's nonce, or zero before signing.
+func (p *Pending) Nonce() uint64 {
+	if p.tx == nil {
+		return 0
+	}
+
+	return p.tx.Nonce()
+}
+
+// Err returns the immediate preparation or submission error.
+func (p *Pending) Err() error {
+	return p.err
+}
+
+// Receipt embeds the go-ethereum receipt and marks synthetic dry-run results.
+type Receipt struct {
+	*types.Receipt
+	DryRun bool
+}
+
+type waitOptions struct {
+	confirmations uint64
+	finalized     bool
+	every         time.Duration
+	maxFee        *big.Int
+}
+
+// WaitOption customizes the inclusion check for a Pending.
+type WaitOption func(*waitOptions)
+
+// Confirmations requests a minimum number of confirmations, including inclusion.
+func Confirmations(n uint64) WaitOption {
+	return func(o *waitOptions) {
+		o.confirmations = n
+	}
+}
+
+// UntilFinalized waits for the chain's finalized head.
+func UntilFinalized() WaitOption {
+	return func(o *waitOptions) {
+		o.finalized = true
+	}
+}
+
+// AutoSpeedUp periodically replaces a pending transaction under a caller-supplied fee cap.
+func AutoSpeedUp(every time.Duration, maxFee *big.Int) WaitOption {
+	return func(o *waitOptions) {
+		o.every, o.maxFee = every, maxFee
+	}
+}
+
+// Wait follows the transaction until it reaches the selected confirmation target.
+func (p *Pending) Wait(ctx context.Context, opts ...WaitOption) (*Receipt, error) {
+	receipt, _, err := p.wait(ctx, opts)
+	return receipt, err
+}
+
+func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry, error) {
+	if p.err != nil && !errors.Is(p.err, ErrBroadcastUnknown) && !errors.Is(p.err, ErrNonceTooLow) {
+		return nil, Entry{}, p.err
+	}
+
+	if p.tx == nil {
+		return nil, Entry{}, p.err
+	}
+
+	if p.dry {
+		return &Receipt{
+			Receipt: &types.Receipt{
+				TxHash: p.tx.Hash(),
+				Status: types.ReceiptStatusSuccessful,
+				Type:   p.tx.Type(),
+			},
+			DryRun: true,
+		}, p.entry, nil
+	}
+
+	c := p.w.c
+
+	ctx, done, err := c.activity(ctx)
+	if err != nil {
+		return nil, Entry{}, errors.Join(ErrBroadcastUnknown, err)
+	}
+	defer done()
+
+	o := waitOptions{
+		confirmations: c.cfg.Confirmations,
+	}
+	for _, opt := range opts {
+		opt(&o)
+	}
+
+	if o.confirmations == 0 || o.every != 0 && (o.every < 0 || o.maxFee == nil || o.maxFee.Sign() <= 0) {
+		return nil, Entry{}, errors.New("evmkit: invalid Wait options")
+	}
+
+	active := p
+	nextBump := time.Now().Add(o.every)
+	interval := max(250*time.Millisecond, min(c.chain.BlockTime, 3*time.Second))
+
+	for {
+		if ctx.Err() != nil {
+			return nil, Entry{}, errors.Join(ErrBroadcastUnknown, ctx.Err())
+		}
+
+		candidates, err := p.candidates(ctx)
+		if err != nil {
+			return nil, Entry{}, errors.Join(ErrBroadcastUnknown, err)
+		}
+
+		foundReceipt := false
+
+		for _, candidate := range candidates {
+			receipt, err := c.Receipt(ctx, candidate.Hash)
+			if err != nil {
+				if !errors.Is(err, ErrNotFound) && !IsRetryable(err) && ctx.Err() == nil {
+					return nil, Entry{}, err
+				}
+
+				continue
+			}
+
+			if receipt.BlockNumber == nil || receipt.TxHash != candidate.Hash {
+				return nil, Entry{}, errors.New("evmkit: malformed transaction receipt")
+			}
+
+			foundReceipt = true
+
+			confirmed, err := c.confirmed(ctx, receipt, o)
+			if err != nil {
+				if IsRetryable(err) || ctx.Err() != nil {
+					continue
+				}
+
+				return nil, Entry{}, err
+			}
+
+			if !confirmed {
+				continue
+			}
+
+			winner, err := p.w.fromEntry(candidate)
+			if err != nil {
+				return nil, Entry{}, err
+			}
+
+			if o.finalized && !p.settle(ctx, candidates, candidate.Hash) {
+				return nil, Entry{}, errors.Join(ErrBroadcastUnknown, ErrJournal)
+			}
+
+			if !o.finalized {
+				p.monitorReceipt(receipt, winner.tx)
+			}
+
+			if c.hooks.OnConfirm != nil {
+				c.hooks.OnConfirm(TxInfo{
+					winner.tx,
+					false,
+					receipt.TxHash,
+				})
+			}
+
+			result := &Receipt{
+				Receipt: receipt,
+			}
+			if receipt.Status == types.ReceiptStatusFailed {
+				return result, candidate, p.minedRevert(ctx, winner.tx, receipt)
+			}
+
+			if candidate.Hash != p.entry.Hash && (candidate.Cancellation != p.entry.Cancellation || !sameCall(winner.tx, p.tx)) {
+				return result, candidate, ErrReplaced
+			}
+
+			return result, candidate, nil
+		}
+
+		if !foundReceipt {
+			if r, entry, err := p.externalReplacement(ctx, o); r != nil {
+				return r, entry, err
+			}
+
+			if newest := candidates[len(candidates)-1]; newest.Hash != active.entry.Hash {
+				active, err = p.w.fromEntry(newest)
+				if err != nil {
+					return nil, Entry{}, err
+				}
+			}
+
+			if _, err := c.Transaction(ctx, active.tx.Hash()); errors.Is(err, ErrNotFound) {
+				err = p.w.broadcast(ctx, active, false)
+				if err != nil && !errors.Is(err, ErrBroadcastUnknown) && !errors.Is(err, ErrNonceTooLow) && !errors.Is(err, ErrUnderpriced) {
+					return nil, Entry{}, err
+				}
+			}
+
+			if o.every > 0 && !time.Now().Before(nextBump) {
+				next, err := active.SpeedUp(ctx, BumpMaxFee(o.maxFee))
+				if next != nil && (err == nil || errors.Is(err, ErrBroadcastUnknown)) {
+					active = next
+				}
+
+				nextBump = time.Now().Add(o.every)
+			}
+		}
+
+		if err = pause(ctx, interval); err != nil {
+			return nil, Entry{}, errors.Join(ErrBroadcastUnknown, err)
+		}
+	}
+}
+
+func (p *Pending) candidates(ctx context.Context) ([]Entry, error) {
+	var (
+		entries []Entry
+		err     error
+	)
+	if history, ok := p.w.c.journal.(JournalHistory); ok {
+		entries, err = history.ByNonce(ctx, p.entry.From, p.entry.Nonce)
+	} else {
+		entries, err = p.w.c.journal.Open(ctx, p.entry.From)
+	}
+
+	if err != nil {
+		return nil, journalError(err)
+	}
+
+	candidates := []Entry{p.entry}
+	for _, entry := range entries {
+		if entry.ChainID == p.entry.ChainID && entry.Nonce == p.entry.Nonce {
+			if entry.Hash == p.entry.Hash {
+				candidates[0] = entry
+			} else {
+				candidates = append(candidates, entry)
+			}
+		}
+	}
+	// Check the newest replacement last when choosing bytes to rebroadcast.
+	for i := 1; i < len(candidates); i++ {
+		for j := i; j > 0 && candidates[j].CreatedAt.Before(candidates[j-1].CreatedAt); j-- {
+			candidates[j], candidates[j-1] = candidates[j-1], candidates[j]
+		}
+	}
+
+	return candidates, nil
+}
+
+func (p *Pending) settle(ctx context.Context, entries []Entry, hash common.Hash) bool {
+	for _, entry := range entries {
+		if entry.Hash == hash {
+			continue
+		}
+
+		entry.State = EntrySuperseded
+		if err := p.w.c.journal.Put(ctx, entry); err != nil {
+			return false
+		}
+	}
+
+	for _, entry := range entries {
+		if entry.Hash != hash {
+			continue
+		}
+		// Without a history lookup, the winner must remain discoverable in Open.
+		if _, ok := p.w.c.journal.(JournalHistory); !ok && entry.Replaces != (common.Hash{}) {
+			return true
+		}
+
+		entry.State = EntryFinal
+
+		return p.w.c.journal.Put(ctx, entry) == nil
+	}
+
+	return true
+}
+
+func (c *Client) confirmed(ctx context.Context, r *types.Receipt, o waitOptions) (bool, error) {
+	canonical, err := c.header(ctx, r.BlockNumber)
+	if errors.Is(err, ethereum.NotFound) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	if canonical.Hash() != r.BlockHash {
+		return false, nil
+	}
+
+	if o.finalized {
+		head, err := c.header(ctx, big.NewInt(-3))
+		return err == nil && head.Number.Cmp(r.BlockNumber) >= 0, err
+	}
+
+	if o.confirmations == 1 {
+		return true, nil
+	}
+
+	head, err := c.BlockNumber(ctx)
+	height := r.BlockNumber.Uint64()
+
+	return err == nil && head >= height && head-height >= o.confirmations-1, err
+}
+
+func (p *Pending) minedRevert(ctx context.Context, tx *types.Transaction, r *types.Receipt) error {
+	msg := Call{
+		From:       p.entry.From,
+		To:         tx.To(),
+		Value:      tx.Value(),
+		Data:       tx.Data(),
+		Gas:        tx.Gas(),
+		AccessList: tx.AccessList(),
+	}
+	_, err := p.w.c.Call(ctx, msg, AtBlock(r.BlockNumber.Uint64()))
+
+	var reverted *RevertError
+	if errors.As(err, &reverted) {
+		return reverted
+	}
+
+	return &RevertError{}
+}
+
+func sameCall(a, b *types.Transaction) bool {
+	toA, toB := a.To(), b.To()
+	return (toA == nil && toB == nil || toA != nil && toB != nil && *toA == *toB) && a.Value().Cmp(b.Value()) == 0 && bytes.Equal(a.Data(), b.Data())
+}
+
+// Outcome records which transaction consumed a pending nonce.
+type Outcome string
+
+const (
+	// Executed indicates the original payment or another non-cancellation was mined.
+	Executed Outcome = "executed"
+	// Cancelled indicates the cancellation self-transfer was mined.
+	Cancelled Outcome = "cancelled"
+)
+
+// Resolve waits for finality and reports whether a journaled cancellation won.
+func (p *Pending) Resolve(ctx context.Context) (Outcome, error) {
+	r, e, err := p.wait(ctx, []WaitOption{UntilFinalized()})
+	if r == nil {
+		return "", err
+	}
+
+	if e.Cancellation {
+		return Cancelled, nil
+	}
+
+	if errors.Is(err, ErrReplaced) && e.Hash == (common.Hash{}) {
+		return "", err
+	}
+
+	return Executed, err
+}
+
+type bumpOptions struct {
+	percent float64
+	maxFee  *big.Int
+}
+
+// BumpOption configures a replacement transaction.
+type BumpOption func(*bumpOptions)
+
+// BumpPercent sets the replacement increase. Values below 12.5 are raised to 12.5.
+func BumpPercent(n float64) BumpOption {
+	return func(o *bumpOptions) {
+		o.percent = n
+	}
+}
+
+// BumpMaxFee sets an additional ceiling for a replacement, in wei per gas.
+func BumpMaxFee(n *big.Int) BumpOption {
+	return func(o *bumpOptions) {
+		o.maxFee = n
+	}
+}
+
+// SpeedUp signs a higher-fee version of the same transaction and nonce.
+func (p *Pending) SpeedUp(ctx context.Context, opts ...BumpOption) (*Pending, error) {
+	o := bumpOptions{
+		percent: 12.5,
+	}
+	for _, opt := range opts {
+		opt(&o)
+	}
+
+	return p.replace(ctx, false, o)
+}
+
+// Cancel attempts to replace the transaction with a zero-value self-transfer.
+func (p *Pending) Cancel(ctx context.Context) (*Pending, error) {
+	return p.replace(ctx, true, bumpOptions{
+		percent: 12.5,
+	})
+}
+
+func (p *Pending) replace(ctx context.Context, cancel bool, o bumpOptions) (*Pending, error) {
+	if p.w == nil || p.tx == nil {
+		return nil, errors.New("evmkit: replacement requires a signed transaction")
+	}
+
+	if p.w.signer == nil || p.w.c.cfg.Mode != "live" || p.dry {
+		return nil, ErrReadOnly
+	}
+
+	ctx, done, err := p.w.c.activity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+
+	state := p.w.c.account(p.entry.From)
+	if err = state.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer state.unlock()
+
+	if err = state.checkTransaction(ctx, nil); err != nil {
+		return nil, err
+	}
+
+	if err = p.w.flushBlocked(ctx, state, true); err != nil {
+		return nil, err
+	}
+
+	return p.replaceLocked(ctx, state, cancel, o)
+}
+
+func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel bool, o bumpOptions) (*Pending, error) {
+	w := p.w
+
+	if math.IsNaN(o.percent) || math.IsInf(o.percent, 0) || o.percent > 1_000_000 {
+		return nil, errors.New("evmkit: invalid replacement fee increase")
+	}
+
+	candidates, err := p.candidates(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, entry := range candidates {
+		if _, err = w.c.Receipt(ctx, entry.Hash); err == nil {
+			return nil, ErrAlreadyMined
+		}
+
+		if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+	}
+
+	base, err := w.fromEntry(candidates[len(candidates)-1])
+	if err != nil {
+		return nil, err
+	}
+
+	original := base.tx
+	if original.Type() > types.DynamicFeeTxType {
+		return nil, errors.New("evmkit: this transaction type cannot be replaced by Wallet")
+	}
+
+	step := int64(math.Ceil(max(12.5, o.percent) * 100))
+	bump := func(n *big.Int) *big.Int {
+		raised := new(big.Int).Mul(n, big.NewInt(10000+step))
+		raised.Add(raised, big.NewInt(9999)).Div(raised, big.NewInt(10000))
+
+		if raised.Cmp(n) == 0 {
+			return raised.Add(raised, big.NewInt(1))
+		}
+
+		return raised
+	}
+
+	fees := Fees{
+		MaxFee:         bump(original.GasFeeCap()),
+		MaxPriorityFee: bump(original.GasTipCap()),
+	}
+	if original.Type() != types.DynamicFeeTxType {
+		fees = Fees{
+			GasPrice: bump(original.GasPrice()),
+		}
+	}
+
+	if fees.price().BitLen() > 256 {
+		return nil, ErrMaxFeeExceeded
+	}
+
+	if o.maxFee != nil && fees.price().Cmp(o.maxFee) > 0 {
+		return nil, ErrMaxFeeExceeded
+	}
+
+	if err = w.c.checkFeeCap(fees.price()); err != nil {
+		return nil, err
+	}
+
+	if !cancel && base.entry.Cancellation != p.entry.Cancellation {
+		return nil, ErrReplaced
+	}
+
+	to := original.To()
+	tx := Tx{
+		Value:      original.Value(),
+		Data:       original.Data(),
+		Gas:        original.Gas(),
+		AccessList: original.AccessList(),
+	}
+
+	if cancel {
+		from := p.entry.From
+		to = &from
+		tx = Tx{
+			Gas: 21_000,
+		}
+	}
+
+	unsigned := w.transaction(tx, to, tx.Gas, fees, original.Nonce())
+
+	signed, err := w.signTx(ctx, unsigned)
+	if err != nil {
+		return nil, err
+	}
+
+	entry, err := w.entry(signed, p.entry.Payload, p.entry.Key)
+	if err != nil {
+		return nil, err
+	}
+
+	entry.Replaces = original.Hash()
+	entry.Cancellation = cancel || base.entry.Cancellation
+
+	next := &Pending{
+		w:     w,
+		tx:    signed,
+		entry: entry,
+	}
+	if err = w.persist(ctx, state, entry, true); err == nil {
+		err = w.broadcast(ctx, next, false)
+	}
+
+	next.err = err
+	if err == nil && w.c.hooks.OnReplace != nil {
+		w.c.hooks.OnReplace(TxInfo{
+			signed,
+			true,
+			signed.Hash(),
+		})
+	}
+
+	return next, err
+}
+
+func (p *Pending) String() string {
+	h, err := p.Hash()
+	if err != nil {
+		return fmt.Sprintf("evmkit pending %s: %v", h, err)
+	}
+
+	return "evmkit pending " + h.Hex()
+}

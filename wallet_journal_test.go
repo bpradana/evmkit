@@ -1,0 +1,156 @@
+package evmkit_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync/atomic"
+	"testing"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/evmtest"
+	"github.com/bpradana/evmkit/units"
+	"github.com/ethereum/go-ethereum/common"
+)
+
+type failingJournal struct {
+	*evmkit.MemoryJournal
+	failed atomic.Bool
+}
+
+func (j *failingJournal) Put(ctx context.Context, e evmkit.Entry) error {
+	if !j.failed.Swap(true) {
+		return errors.New("durable write interrupted")
+	}
+
+	return j.MemoryJournal.Put(ctx, e)
+}
+
+func TestFailedJournalWritePreventsBroadcast(t *testing.T) {
+	j := &failingJournal{
+		MemoryJournal: evmkit.NewMemoryJournal(),
+	}
+	chain := evmtest.New(t, evmkit.WithJournal(j))
+	alice, bob := chain.Account("alice"), chain.Account("bob")
+	w := chain.Client().WithSigner(alice)
+	payment := evmkit.Tx{
+		To:    bob.Address(),
+		Value: units.Ether("3"),
+	}
+	p := w.Send(t.Context(), payment, evmkit.Key("durable"))
+
+	hash, err := p.Hash()
+	if !errors.Is(err, evmkit.ErrJournal) || hash == (common.Hash{}) {
+		t.Fatalf("pre-broadcast failure = %s, %v", hash, err)
+	}
+
+	if n, err := chain.Client().Nonce(t.Context(), alice.Address()); n != 0 || err != nil {
+		t.Fatalf("node pending nonce = %d, %v", n, err)
+	}
+
+	p = w.Send(t.Context(), payment, evmkit.Key("durable"))
+	if got, err := p.Hash(); got != hash || err != nil {
+		t.Fatalf("retry = %s, %v", got, err)
+	}
+
+	chain.Mine(1)
+
+	if _, err = p.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	evmtest.AssertBalance(t, chain, bob.Address(), units.Ether("10003"))
+}
+
+func TestSendRawRejectsWrongChainAndCanLoadPrepared(t *testing.T) {
+	chain := evmtest.New(t)
+	a, b := chain.Account("alice"), chain.Account("bob")
+	w := chain.Client().WithSigner(a)
+
+	signed, err := w.Prepare(t.Context(), evmkit.Tx{
+		To: b.Address(),
+	}, evmkit.Key("prepared"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := w.Pending(t.Context(), "prepared")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hash, err := p.Hash()
+	if err != nil || hash != signed.Hash() {
+		t.Fatalf("loaded = %s, %v", hash, err)
+	}
+
+	wrong := chain.Client().WithSigner(b)
+	if err := wrong.SendRaw(t.Context(), signed).Err(); err == nil {
+		t.Fatal("accepted signed bytes from the wrong sender")
+	}
+
+	if _, err := w.Pending(t.Context(), "missing"); !errors.Is(err, evmkit.ErrNotFound) {
+		t.Fatalf("missing payment error = %v", err)
+	}
+}
+
+func TestBroadcastAllSendsIdenticalSignedBytes(t *testing.T) {
+	chain := evmtest.New(t)
+	original := chain.Transport()
+
+	var sent []string
+
+	transport := recordingBroadcasts{
+		Transport: original,
+		set: func(s string) {
+			sent = append(sent, s)
+		},
+	}
+
+	client, err := evmkit.New(t.Context(), evmkit.WithRPC(
+		"http://provider-one.invalid",
+		"http://provider-two.invalid",
+	), evmkit.WithTransport(transport))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = client.Close()
+	})
+
+	a, b := chain.Account("alice"), chain.Account("bob")
+	p := client.WithSigner(a).Send(t.Context(), evmkit.Tx{
+		To:    b.Address(),
+		Value: units.Ether("1"),
+	}, evmkit.BroadcastAll())
+
+	if err := p.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(sent) != 2 || sent[0] != sent[1] {
+		t.Fatalf("provider submissions = %v", sent)
+	}
+
+	chain.Mine(1)
+	evmtest.AssertBalance(t, chain, b.Address(), units.Ether("10001"))
+}
+
+type recordingBroadcasts struct {
+	evmkit.Transport
+	set func(string)
+}
+
+func (r recordingBroadcasts) RoundTrip(ctx context.Context, endpoint string, body []byte) ([]byte, error) {
+	var request struct {
+		Method string
+		Params []string
+	}
+
+	if json.Unmarshal(body, &request) == nil && request.Method == "eth_sendRawTransaction" {
+		r.set(request.Params[0])
+	}
+
+	return r.Transport.RoundTrip(ctx, endpoint, body)
+}

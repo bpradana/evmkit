@@ -1,0 +1,265 @@
+// Package journal provides durable storage for evmkit signed transactions.
+package journal
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/bpradana/evmkit"
+	"github.com/ethereum/go-ethereum/common"
+)
+
+// Dialect identifies an SQL database's placeholder and conflict syntax.
+type Dialect string
+
+const (
+	// PostgreSQL uses numbered statement parameters.
+	PostgreSQL Dialect = "postgres"
+	// SQLite uses question mark statement parameters.
+	SQLite Dialect = "sqlite"
+	// MySQL uses question mark statement parameters and duplicate-key clauses.
+	MySQL Dialect = "mysql"
+)
+
+// SQLStore implements a chain-scoped durable journal over database/sql.
+type SQLStore struct {
+	db      *sql.DB
+	dialect Dialect
+	chain   uint64
+}
+
+var _ evmkit.Journal = (*SQLStore)(nil)
+
+// SQL configures a journal. Install the chosen database driver in the application
+// and call Migrate before opening a wallet.
+func SQL(db *sql.DB, dialect Dialect, chainID uint64) *SQLStore {
+	return &SQLStore{
+		db,
+		dialect,
+		chainID,
+	}
+}
+
+// Migrate creates the journal table if needed.
+func (s *SQLStore) Migrate(ctx context.Context) error {
+	if s.db == nil || s.chain == 0 {
+		return errors.New("journal: a database and chain ID are required")
+	}
+
+	switch s.dialect {
+	case PostgreSQL, SQLite, MySQL:
+	default:
+		return errors.New("journal: unsupported SQL dialect")
+	}
+
+	text := "TEXT"
+	if s.dialect == MySQL {
+		text = "LONGTEXT"
+	}
+
+	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS evmkit_entries (
+		chain_id VARCHAR(20) NOT NULL,
+		sender VARCHAR(42) NOT NULL,
+		tx_hash VARCHAR(66) NOT NULL,
+		payment_key VARCHAR(64),
+		nonce_value VARCHAR(20) NOT NULL,
+		entry_state VARCHAR(16) NOT NULL,
+		entry_json `+text+` NOT NULL,
+		PRIMARY KEY(chain_id,sender,tx_hash),
+		UNIQUE(chain_id,sender,payment_key)
+	)`)
+
+	return err
+}
+
+// Put atomically records signed bytes or updates an existing entry's state.
+func (s *SQLStore) Put(ctx context.Context, e evmkit.Entry) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	if err = s.PutInTx(ctx, tx, e); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// PutInTx adds an entry to the caller's database transaction. Commit the
+// transaction before broadcasting the signed bytes.
+func (s *SQLStore) PutInTx(ctx context.Context, tx *sql.Tx, e evmkit.Entry) error {
+	if e.ChainID != s.chain {
+		return evmkit.ErrWrongChain
+	}
+
+	chain, from, hash := strconv.FormatUint(e.ChainID, 10), e.From.Hex(), e.Hash.Hex()
+
+	var key any
+	if e.Key != "" && e.Replaces == (common.Hash{}) {
+		key = keyHash(e.Key)
+	}
+
+	raw, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+
+	insert := `INSERT INTO evmkit_entries(chain_id,sender,tx_hash,payment_key,nonce_value,entry_state,entry_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`
+	if s.dialect == MySQL {
+		insert = `INSERT INTO evmkit_entries(chain_id,sender,tx_hash,payment_key,nonce_value,entry_state,entry_json) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE tx_hash=tx_hash`
+	}
+
+	if _, err = tx.ExecContext(ctx, s.query(insert), chain, from, hash, key, strconv.FormatUint(e.Nonce, 10), e.State, string(raw)); err != nil {
+		return err
+	}
+
+	query := `SELECT entry_json FROM evmkit_entries WHERE chain_id=? AND sender=? AND tx_hash=?`
+	if s.dialect != SQLite {
+		query += " FOR UPDATE"
+	}
+
+	stored, found, err := readEntry(tx.QueryRowContext(ctx, s.query(query), chain, from, hash))
+	if err != nil {
+		return err
+	}
+
+	if !found {
+		return evmkit.ErrKeyReused
+	}
+
+	if stored.Key != "" && e.Key != "" && stored.Key != e.Key {
+		return evmkit.ErrKeyReused
+	}
+
+	if stored.State == evmkit.EntryFinal || stored.State == evmkit.EntrySuperseded {
+		return nil
+	}
+
+	if e.Key == "" && stored.Key != "" {
+		e.Key, e.Payload = stored.Key, stored.Payload
+		key = keyHash(e.Key)
+
+		raw, err = json.Marshal(e)
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err = tx.ExecContext(ctx, s.query(`UPDATE evmkit_entries SET entry_state=?,entry_json=?,payment_key=? WHERE chain_id=? AND sender=? AND tx_hash=?`), e.State, string(raw), key, chain, from, hash)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// ByKey returns the original journaled payment.
+func (s *SQLStore) ByKey(ctx context.Context, from common.Address, key string) (evmkit.Entry, bool, error) {
+	return readEntry(s.db.QueryRowContext(ctx, s.query(`SELECT entry_json FROM evmkit_entries WHERE chain_id=? AND sender=? AND payment_key=?`), strconv.FormatUint(s.chain, 10), from.Hex(), keyHash(key)))
+}
+
+// ByKeyInTx reads a payment inside the caller's database transaction.
+func (s *SQLStore) ByKeyInTx(ctx context.Context, tx *sql.Tx, from common.Address, key string) (evmkit.Entry, bool, error) {
+	return readEntry(tx.QueryRowContext(ctx, s.query(`SELECT entry_json FROM evmkit_entries WHERE chain_id=? AND sender=? AND payment_key=?`), strconv.FormatUint(s.chain, 10), from.Hex(), keyHash(key)))
+}
+
+// Open returns outstanding entries for the sender.
+func (s *SQLStore) Open(ctx context.Context, from common.Address) ([]evmkit.Entry, error) {
+	return s.entries(ctx, s.db, from, "entry_state NOT IN ('final','superseded')")
+}
+
+// OpenInTx reads outstanding entries within the caller's transaction.
+func (s *SQLStore) OpenInTx(ctx context.Context, tx *sql.Tx, from common.Address) ([]evmkit.Entry, error) {
+	return s.entries(ctx, tx, from, "entry_state NOT IN ('final','superseded')")
+}
+
+// ByNonce returns all stored attempts for a nonce, including finalized entries.
+func (s *SQLStore) ByNonce(ctx context.Context, from common.Address, nonce uint64) ([]evmkit.Entry, error) {
+	return s.entries(ctx, s.db, from, "nonce_value=?", strconv.FormatUint(nonce, 10))
+}
+
+func (s *SQLStore) entries(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, from common.Address, filter string, args ...any) ([]evmkit.Entry, error) {
+	params := append([]any{strconv.FormatUint(s.chain, 10), from.Hex()}, args...)
+
+	rows, err := db.QueryContext(ctx, s.query("SELECT entry_json FROM evmkit_entries WHERE chain_id=? AND sender=? AND "+filter), params...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = rows.Close()
+	}()
+
+	var entries []evmkit.Entry
+
+	for rows.Next() {
+		entry, _, err := readEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+
+		entries = append(entries, entry)
+	}
+
+	return entries, rows.Err()
+}
+
+func keyHash(key string) string {
+	hash := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(hash[:])
+}
+
+func readEntry(row interface{ Scan(...any) error }) (evmkit.Entry, bool, error) {
+	var (
+		e   evmkit.Entry
+		raw string
+	)
+
+	err := row.Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, false, nil
+	}
+
+	if err != nil {
+		return e, false, err
+	}
+
+	if err = json.Unmarshal([]byte(raw), &e); err != nil {
+		return e, false, err
+	}
+
+	return e, true, nil
+}
+
+func (s *SQLStore) query(query string) string {
+	if s.dialect != PostgreSQL {
+		return query
+	}
+
+	var result strings.Builder
+
+	n := 0
+
+	for _, r := range query {
+		if r == '?' {
+			n++
+			fmt.Fprintf(&result, "$%d", n)
+		} else {
+			result.WriteRune(r)
+		}
+	}
+
+	return result.String()
+}

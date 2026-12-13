@@ -1,0 +1,278 @@
+// Package evmtest runs isolated in-process EVM chains and scripted RPCs for tests.
+package evmtest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/chains"
+	"github.com/bpradana/evmkit/units"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient/simulated"
+)
+
+// Account is a deterministic funded test signer.
+type Account struct {
+	evmkit.Signer
+}
+
+// Chain contains a go-ethereum simulated backend and an evmkit client.
+type Chain struct {
+	t         testing.TB
+	backend   *simulated.Backend
+	transport *chainTransport
+	client    *evmkit.Client
+	accounts  map[string]Account
+	mu        sync.Mutex
+	faults    []Fault
+}
+
+// New starts a chain and registers cleanup. Its keys are public test fixtures.
+func New(t testing.TB, opts ...evmkit.Option) *Chain {
+	t.Helper()
+	ch := &Chain{
+		t:        t,
+		accounts: make(map[string]Account),
+	}
+	alloc := make(types.GenesisAlloc)
+
+	for _, name := range []string{"alice", "bob", "carol", "treasury"} {
+		account := fixture(name)
+		ch.accounts[name] = account
+
+		balance := units.Ether("10000")
+		if name == "treasury" {
+			balance = units.Ether("1000000")
+		}
+
+		alloc[account.Address()] = types.Account{
+			Balance: balance,
+		}
+	}
+
+	ch.backend = simulated.NewBackend(alloc)
+
+	t.Cleanup(func() {
+		_ = ch.backend.Close()
+	})
+	t.Cleanup(func() {
+		if ch.client != nil {
+			_ = ch.client.Close()
+		}
+	})
+
+	ch.transport = &chainTransport{
+		ch: ch,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	defaults := []evmkit.Option{evmkit.WithChain(chains.Custom(1337, "Simulated", "ETH", ch.URL())), evmkit.WithRetry(0, nil), evmkit.WithTransport(ch.transport)}
+
+	client, err := evmkit.New(ctx, append(defaults, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ch.client = client
+
+	return ch
+}
+
+func fixture(name string) Account {
+	key := crypto.Keccak256([]byte("evmkit test fixture: " + name))
+
+	s, err := evmkit.PrivateKey(hexutil.Encode(key))
+	if err != nil {
+		panic(err)
+	}
+
+	return Account{
+		s,
+	}
+}
+
+// Client returns the evmkit client for the simulated chain.
+func (c *Chain) Client() *evmkit.Client {
+	return c.client
+}
+
+// URL returns the synthetic endpoint for this chain's Transport.
+func (c *Chain) URL() string {
+	return "http://simulated.evmkit.invalid"
+}
+
+// Transport returns a handle for connecting an additional test client.
+func (c *Chain) Transport() evmkit.Transport {
+	return c.transport
+}
+
+// Account returns a funded test account, funding new names from the treasury.
+func (c *Chain) Account(name string) Account {
+	c.t.Helper()
+	c.mu.Lock()
+	account, ok := c.accounts[name]
+	treasury := c.accounts["treasury"]
+	c.mu.Unlock()
+
+	if ok {
+		return account
+	}
+
+	account = fixture(name)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	p := c.client.WithSigner(treasury).Send(ctx, evmkit.Tx{
+		To:    account.Address(),
+		Value: units.Ether("10000"),
+	}, evmkit.Key("evmtest-fund-"+name))
+	if err := p.Err(); err != nil {
+		c.t.Fatal(err)
+	}
+
+	c.Mine(1)
+
+	if _, err := p.Wait(ctx); err != nil {
+		c.t.Fatal(err)
+	}
+
+	c.mu.Lock()
+	c.accounts[name] = account
+	c.mu.Unlock()
+
+	return account
+}
+
+// Mine seals n blocks.
+func (c *Chain) Mine(n int) {
+	for range n {
+		c.backend.Commit()
+	}
+}
+
+// Warp advances chain time and seals a new block.
+func (c *Chain) Warp(d time.Duration) {
+	c.t.Helper()
+
+	if err := c.backend.AdjustTime(d); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// Snapshot returns the current block hash for subsequent ForkFrom calls.
+func (c *Chain) Snapshot() common.Hash {
+	c.t.Helper()
+
+	header, err := c.backend.Client().HeaderByNumber(context.Background(), nil)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+
+	return header.Hash()
+}
+
+// ForkFrom makes subsequent blocks extend the specified parent.
+func (c *Chain) ForkFrom(parent common.Hash) {
+	c.t.Helper()
+
+	if err := c.backend.Fork(parent); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// Fault changes the outcome of the next matching RPC request.
+type Fault struct {
+	method string
+	after  bool
+}
+
+// DropNextBroadcast returns an unavailable response without submitting bytes.
+func DropNextBroadcast() Fault {
+	return Fault{
+		method: "eth_sendRawTransaction",
+	}
+}
+
+// TimeoutAfterAccept delivers signed bytes to the node before hiding its reply.
+func TimeoutAfterAccept() Fault {
+	return Fault{
+		method: "eth_sendRawTransaction",
+		after:  true,
+	}
+}
+
+// Faults installs faults in the order supplied.
+func (c *Chain) Faults(faults ...Fault) {
+	c.mu.Lock()
+	c.faults = append(c.faults, faults...)
+	c.mu.Unlock()
+}
+
+func (c *Chain) fault(method string) (Fault, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for i, f := range c.faults {
+		if f.method == method {
+			c.faults = append(c.faults[:i], c.faults[i+1:]...)
+			return f, true
+		}
+	}
+
+	return Fault{}, false
+}
+
+// AssertBalance checks the native balance of an address.
+func AssertBalance(t testing.TB, c *Chain, address common.Address, want *big.Int) {
+	t.Helper()
+
+	got, err := c.Client().Balance(context.Background(), address)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Cmp(want) != 0 {
+		t.Fatalf("balance of %s = %s; want %s", address, got, want)
+	}
+}
+
+// AssertReverts checks a decoded revert reason.
+func AssertReverts(t testing.TB, err error, want string) {
+	t.Helper()
+
+	var target *evmkit.RevertError
+	if !errors.As(err, &target) || target.Reason != want {
+		t.Fatalf("expected revert %q; got %v", want, err)
+	}
+}
+
+type request struct {
+	ID     json.RawMessage   `json:"id"`
+	Method string            `json:"method"`
+	Params []json.RawMessage `json:"params"`
+}
+type response struct {
+	Version string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *RPCFailure     `json:"error,omitempty"`
+}
+
+// RPCFailure provides an explicit JSON-RPC error for a fake call.
+type RPCFailure struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
+}

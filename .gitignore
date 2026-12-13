@@ -1,0 +1,6 @@
+/coverage.out
+/evmkit-vet
+/evmkit
+*.test
+.env
+.env.*

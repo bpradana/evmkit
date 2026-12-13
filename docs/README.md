@@ -1,0 +1,22 @@
+# Documentation
+
+Start with [one read request](getting-started.md) or run one of the [examples](examples/README.md). The examples are Go packages with tests and run from the repository root.
+
+| Guide | What it covers |
+| --- | --- |
+| [Getting started](getting-started.md) | Choosing a chain, reading balances at a block, amount conversion, and ENS |
+| [Configuration](configuration.md) | Constructors, precedence, environment variables, RPC routing, and runtime modes |
+| [Transactions](transactions.md) | Signing, fee caps, simulation, idempotency, finality, replacements, and recovery |
+| [Signers](signers.md) | Local keys, keyfiles, remote signers, and message signatures |
+| [Journals](journals.md) | Memory, SQL, Redis, durable retries, atomic SQL updates, and restart recovery |
+| [Contracts and tokens](contracts.md) | ERC-20 amounts, ERC-721 and ERC-1155, typed ABI calls, bindings, and batches |
+| [Events](events.md) | Filters, inclusive backfills, streaming, cursors, and reorganizations |
+| [Operations](operations.md) | Provider and signer setup, diagnostics, and incident recovery |
+| [Testing](testing.md) | In-process EVM tests, RPC fault injection, scripted responses, and adapter integration |
+| [CLI](cli.md) | Diagnosing an RPC, generating bindings, inspecting transactions, and repairing Redis journals |
+| [Error reference](errors.md) | Classifying failures and deciding when to retry |
+| [Migration](migration.md) | Moving from ethclient and abigen while reusing existing types |
+| [Cookbook](cookbook.md) | Short recipes that link to the full guides |
+| [Implementation status](status.md) | Known limits and release gates |
+
+The generated [Go API reference](https://pkg.go.dev/github.com/bpradana/evmkit) contains exported types, signatures, and package comments.

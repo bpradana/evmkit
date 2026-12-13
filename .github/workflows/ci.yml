@@ -1,0 +1,75 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go: ['1.26.x', '1.27.x']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - name: Check source and test pairs
+        run: |
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *_test.go) pair="${file%_test.go}.go" ;;
+              *.go) pair="${file%.go}_test.go" ;;
+            esac
+            if [ ! -f "$pair" ]; then
+              echo "$file requires $pair" >&2
+              exit 1
+            fi
+          done < <(git ls-files -z -- '*.go')
+      - run: go mod verify
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: Check multiline structs and blocks
+        run: |
+          go build -o "${RUNNER_TEMP}/evmkit-vet" ./cmd/evmkit-vet
+          go vet -vettool="${RUNNER_TEMP}/evmkit-vet" -multiline ./...
+      - name: Build README quick start
+        run: |
+          awk '/^```go$/{copy=1;next} copy && /^```$/{exit} copy{print}' README.md > "${RUNNER_TEMP}/quickstart.go"
+          go build -o "${RUNNER_TEMP}/quickstart" "${RUNNER_TEMP}/quickstart.go"
+      - run: go test -race -cover ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+
+  redis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Start Redis with AOF enabled
+        run: |
+          docker run --rm -d --name evmkit-redis -p 127.0.0.1:6379:6379 redis:7.4-alpine redis-server --appendonly yes --appendfsync always
+          for attempt in {1..20}; do
+            if docker exec evmkit-redis redis-cli ping | grep -q PONG; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs evmkit-redis
+          exit 1
+      - name: Test durable Redis adapters
+        run: go test -race -count=1 ./journal ./nonce
+        env:
+          EVM_TEST_REDIS: redis://127.0.0.1:6379/0

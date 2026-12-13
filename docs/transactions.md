@@ -1,0 +1,46 @@
+# Transactions and recovery
+
+A wallet combines a client and a signer. A call to `Wallet.Send` prepares, signs, journals, and broadcasts synchronously. It returns a `Pending` before inclusion. Check `Pending.Err()`, `Hash()`, or `Wait()` to surface submission failures.
+
+## Select a signer and mode
+
+Use a dedicated funded testnet account for initial live sends. Configure the expected chain through `WithChain`, then attach a signer with `client.WithSigner(signer)`. Load a private key with `PrivateKeyFromEnv`, or use the `signer` package for an encrypted keystore, mnemonic, or remote secp256k1 signing service. `PrivateKeyFromEnv` unsets the variable in the current process after reading it.
+
+Use `WithDryRun` to exercise wallet preparation with an active signer. It simulates and signs without broadcasting, and a successful wait returns a synthetic receipt with `DryRun == true`. Use `WithReadOnly` for a process that only needs to read chain data. [Dry-run example](examples/dryrun/preview_test.go)
+
+## Supply the amount, fees, and payment ID
+
+A native send requires a recipient and an amount in smallest units. Use `units.Parse(text, 18)` for validated user input on ETH-denominated networks. Use `EstimateCost` to preview execution costs and applicable L1 fees on supported rollups. A cost estimate can change as network conditions change.
+
+The client’s gas policy sets a fee when the transaction omits it. Configure a ceiling with `WithMaxFee` in wei per gas unit. Replacement fees also respect the client’s ceiling. Simulation can help catch reverts before broadcast. A successful simulation can still be followed by a revert if state changes before inclusion.
+
+`evmkit.Key(paymentID)` associates a payment with a journal identity. The journal compares the recipient, amount, calldata, and access list. Changing these values under the same key returns `ErrKeyReused`. Store the key durably and reuse it across attempts for that same business action. Configure a [durable journal](journals.md) for retries across process restarts.
+
+## React to the observed result
+
+| Result | Application response |
+| --- | --- |
+| Submission succeeds | Record the hash and wait with a separate context appropriate for settlement |
+| `ErrBroadcastUnknown` | Preserve the payment ID and any signed hash. Continue waiting or load the stored payment with `Wallet.Pending` |
+| `ErrNonceTooLow` | Reconcile the sender’s nonce, existing receipt, and journal before attempting another payment |
+| `ErrKeyReused` | Stop and compare the stored payload with the business record |
+| Receipt with status zero | Record the mined failure and use `errors.As` to inspect `*RevertError` |
+| `ErrReplaced` | Inspect the returned receipt and determine what consumed the nonce |
+
+`ErrBroadcastUnknown` can occur before the client gets a response or when waiting ends without a settled result. The transaction may still land. `Wait` can rebroadcast the stored signed bytes when the node loses the transaction. A fresh payment key would represent a different logical payment. [Error reference](errors.md) · [Runnable lost-response example](examples/payments/payment_test.go)
+
+## Wait for settlement
+
+The client’s confirmation count defaults to its chain preset, or one for a custom chain. One confirmation includes the block containing the transaction. Override it for one wait with `evmkit.Confirmations(n)`. Use `evmkit.UntilFinalized()` for stronger settlement on networks with a finalized block tag. Set an overall wait deadline independently of the per-RPC timeout.
+
+A successful network receipt establishes inclusion at the requested confirmation level. Persist any stronger business requirements separately, such as the events your contract should produce.
+
+## Replace or cancel a pending transaction
+
+`SpeedUp` signs a higher-fee attempt at the same nonce. `AutoSpeedUp` accepts an interval and caller-supplied fee cap. `Cancel` submits a higher-fee zero-value self-transfer at that nonce. Both attempts can coexist at providers until one is included. The original can still win the race.
+
+Call `Resolve` on the original pending handle to wait for finality and determine the journaled outcome. It reports `Executed` or `Cancelled` when it can establish that outcome. A returned error or an externally replaced transaction may require additional reconciliation. [Journal inspection](cli.md#inspect-or-repair-a-redis-journal)
+
+## Separate preparation from broadcast
+
+`Prepare` signs and reserves a nonce. Retain the signed bytes when you manage submission yourself. `SendRaw` accepts the prepared transaction and recognizes signed attempts with existing receipts. For an atomic application record plus SQL journal write, use `InTx(dbTx)` and commit before calling `SendRaw`. [Atomic preparation](journals.md#commit-a-signed-payment-with-application-state)

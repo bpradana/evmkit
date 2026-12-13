@@ -1,0 +1,9 @@
+# Contributing
+
+Use Go 1.26 or newer. Run `gofmt` on changed files, `go vet ./...`, `go test -race ./...`, and `golangci-lint run` before opening a pull request. CI uses golangci-lint v2.16.0 with `wsl_v5` enabled. The suite runs without an external RPC, wallet, or Docker. Put each struct field on its own line and expand non-empty code blocks, including deferred closures. CI checks this style with `evmkit-vet -multiline`.
+
+For each `name.go`, add its tests in `name_test.go` in the same directory. Cover successful calls, invalid inputs, boundary values, and failure recovery where those paths apply. Keep unit tests deterministic and use `evmtest` or `httptest` for provider behavior. The SQLite integration test runs when CGO is enabled. Set `EVM_TEST_REDIS` to a Redis 7.2 or newer endpoint with AOF enabled to run the Redis integration tests.
+
+For API changes, update the Go doc comment, the relevant guide, and the changelog. A pull request should describe the behavior affected and how it was verified. Open an issue for design discussions, with a minimal example and the chain and provider involved.
+
+Do not include private keys, provider credentials, or signed transaction bytes in issues or test output. [Security policy](SECURITY.md)

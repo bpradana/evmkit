@@ -1,0 +1,326 @@
+// Package tokens provides typed helpers for common EVM token standards.
+package tokens
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"math/big"
+	"sync"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/contract"
+	"github.com/bpradana/evmkit/units"
+	"github.com/ethereum/go-ethereum/common"
+)
+
+const erc20ABI = `[
+{"type":"function","name":"name","stateMutability":"view","inputs":[],"outputs":[{"type":"string"}]},
+{"type":"function","name":"symbol","stateMutability":"view","inputs":[],"outputs":[{"type":"string"}]},
+{"type":"function","name":"decimals","stateMutability":"view","inputs":[],"outputs":[{"type":"uint8"}]},
+{"type":"function","name":"totalSupply","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"balanceOf","stateMutability":"view","inputs":[{"type":"address"}],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"allowance","stateMutability":"view","inputs":[{"type":"address"},{"type":"address"}],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"transfer","inputs":[{"type":"address"},{"type":"uint256"}],"outputs":[{"type":"bool"}]},
+{"type":"function","name":"transferFrom","inputs":[{"type":"address"},{"type":"address"},{"type":"uint256"}],"outputs":[{"type":"bool"}]},
+{"type":"function","name":"approve","inputs":[{"type":"address"},{"type":"uint256"}],"outputs":[{"type":"bool"}]},
+{"type":"function","name":"nonces","stateMutability":"view","inputs":[{"type":"address"}],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"DOMAIN_SEPARATOR","stateMutability":"view","inputs":[],"outputs":[{"type":"bytes32"}]},
+{"type":"function","name":"permit","inputs":[{"type":"address"},{"type":"address"},{"type":"uint256"},{"type":"uint256"},{"type":"uint8"},{"type":"bytes32"},{"type":"bytes32"}],"outputs":[]},
+{"type":"event","name":"Transfer","anonymous":false,"inputs":[{"name":"from","type":"address","indexed":true},{"name":"to","type":"address","indexed":true},{"name":"value","type":"uint256","indexed":false}]},
+{"type":"event","name":"Approval","anonymous":false,"inputs":[{"name":"owner","type":"address","indexed":true},{"name":"spender","type":"address","indexed":true},{"name":"value","type":"uint256","indexed":false}]}
+]`
+
+// ERC20Reader provides typed ERC-20 reads.
+type ERC20Reader struct {
+	c        *contract.Contract
+	mu       sync.RWMutex
+	decimals uint8
+	cached   bool
+}
+
+// ERC20 binds an ERC-20 token to a client.
+func ERC20(c *evmkit.Client, a common.Address) *ERC20Reader {
+	return &ERC20Reader{
+		c: contract.MustFromABI(c, a, erc20ABI),
+	}
+}
+
+// Address returns the token address.
+func (r *ERC20Reader) Address() common.Address {
+	return r.c.Address()
+}
+
+// Name reads the token name.
+func (r *ERC20Reader) Name(ctx context.Context) (string, error) {
+	return contract.Call[string](ctx, r.c, "name")
+}
+
+// Symbol reads the token symbol.
+func (r *ERC20Reader) Symbol(ctx context.Context) (string, error) {
+	return contract.Call[string](ctx, r.c, "symbol")
+}
+
+// BalanceOf reads an owner's raw balance.
+func (r *ERC20Reader) BalanceOf(ctx context.Context, a common.Address) (*big.Int, error) {
+	return contract.Call[*big.Int](ctx, r.c, "balanceOf", a)
+}
+
+// TotalSupply reads total minted units minus burned units.
+func (r *ERC20Reader) TotalSupply(ctx context.Context) (*big.Int, error) {
+	return contract.Call[*big.Int](ctx, r.c, "totalSupply")
+}
+
+// Allowance reads the spender's remaining allowance.
+func (r *ERC20Reader) Allowance(ctx context.Context, owner, spender common.Address) (*big.Int, error) {
+	return contract.Call[*big.Int](ctx, r.c, "allowance", owner, spender)
+}
+
+// Decimals reads and caches the token's number of decimal places.
+func (r *ERC20Reader) Decimals(ctx context.Context) (uint8, error) {
+	r.mu.RLock()
+	decimals, cached := r.decimals, r.cached
+	r.mu.RUnlock()
+
+	if cached {
+		return decimals, nil
+	}
+
+	value, err := contract.Call[uint8](ctx, r.c, "decimals")
+	if err == nil {
+		r.mu.Lock()
+		r.decimals, r.cached = value, true
+		r.mu.Unlock()
+	}
+
+	return value, err
+}
+
+// Parse converts a decimal amount using this token's precision.
+func (r *ERC20Reader) Parse(ctx context.Context, amount string) (*big.Int, error) {
+	d, err := r.Decimals(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return units.Parse(amount, d)
+}
+
+// Format converts raw token units to a decimal string.
+func (r *ERC20Reader) Format(ctx context.Context, amount *big.Int) (string, error) {
+	d, err := r.Decimals(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	return units.FormatUnits(amount, d), nil
+}
+
+// PermitNonce reads an owner's EIP-2612 permit nonce.
+func (r *ERC20Reader) PermitNonce(ctx context.Context, a common.Address) (*big.Int, error) {
+	return contract.Call[*big.Int](ctx, r.c, "nonces", a)
+}
+
+// DomainSeparator reads the token's EIP-712 domain separator.
+func (r *ERC20Reader) DomainSeparator(ctx context.Context) ([32]byte, error) {
+	return contract.Call[[32]byte](ctx, r.c, "DOMAIN_SEPARATOR")
+}
+
+// ERC20Writer signs token writes through a wallet.
+type ERC20Writer struct {
+	*ERC20Reader
+	wallet *evmkit.Wallet
+}
+
+// WithWallet enables ERC-20 writes.
+func (r *ERC20Reader) WithWallet(w *evmkit.Wallet) *ERC20Writer {
+	return &ERC20Writer{
+		r,
+		w,
+	}
+}
+
+// Transfer sends amount units to the recipient.
+func (w *ERC20Writer) Transfer(ctx context.Context, to common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+	return w.amountWrite(ctx, amount, "transfer", []any{to, amount}, opts)
+}
+
+// TransferFrom sends units using the signer's allowance.
+func (w *ERC20Writer) TransferFrom(ctx context.Context, from, to common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+	return w.amountWrite(ctx, amount, "transferFrom", []any{from, to, amount}, opts)
+}
+
+// Approve sets the spender's allowance.
+func (w *ERC20Writer) Approve(ctx context.Context, spender common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+	return w.amountWrite(ctx, amount, "approve", []any{spender, amount}, opts)
+}
+
+// Unlimited returns a fresh maximum uint256 allowance.
+func Unlimited() *big.Int {
+	return new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+}
+
+func checkAmount(n *big.Int) error {
+	if n == nil || n.Sign() < 0 || n.BitLen() > 256 {
+		return errors.New("tokens: expected a uint256 amount")
+	}
+
+	return nil
+}
+
+func (w *ERC20Writer) amountWrite(ctx context.Context, amount *big.Int, method string, args []any, opts []evmkit.TxOption) *evmkit.Pending {
+	if err := checkAmount(amount); err != nil {
+		return evmkit.Failed(err)
+	}
+
+	return contract.Write(ctx, w.c, w.wallet, method, args, opts...)
+}
+
+// EnsureAllowance skips approval if the current allowance is already sufficient.
+func (w *ERC20Writer) EnsureAllowance(ctx context.Context, spender common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+	if err := checkAmount(amount); err != nil {
+		return evmkit.Failed(err)
+	}
+
+	current, err := w.Allowance(ctx, w.wallet.Address(), spender)
+	if err != nil {
+		return evmkit.Failed(err)
+	}
+
+	if current.Cmp(amount) >= 0 {
+		return evmkit.Completed()
+	}
+
+	return w.Approve(ctx, spender, amount, opts...)
+}
+
+// Permit submits an EIP-2612 approval signed by the owner.
+func (w *ERC20Writer) Permit(ctx context.Context, owner, spender common.Address, amount, deadline *big.Int, v uint8, r, s [32]byte, opts ...evmkit.TxOption) *evmkit.Pending {
+	if err := checkAmount(deadline); err != nil {
+		return evmkit.Failed(err)
+	}
+
+	return w.amountWrite(ctx, amount, "permit", []any{owner, spender, amount, deadline, v, r, s}, opts)
+}
+
+// TransferFilter filters ERC-20 transfers by indexed participants.
+type TransferFilter struct {
+	From []common.Address
+	To   []common.Address
+}
+
+// TransferEvent contains a decoded ERC-20 transfer.
+type TransferEvent struct {
+	From  common.Address
+	To    common.Address
+	Value *big.Int
+	Raw   evmkit.Log
+}
+
+// Cursor returns the transfer's checkpoint.
+func (e TransferEvent) Cursor() evmkit.Cursor {
+	return e.Raw.Cursor()
+}
+
+// Removed reports a noncanonical transfer.
+func (e TransferEvent) Removed() bool {
+	return e.Raw.Removed
+}
+
+// TransferStream is a typed ERC-20 event stream.
+type TransferStream struct {
+	s   *contract.EventStream[TransferEvent]
+	err error
+}
+
+// Transfers creates a transfer stream with optional address topics.
+func (r *ERC20Reader) Transfers(ctx context.Context, filter TransferFilter) *TransferStream {
+	s, err := contract.Events[TransferEvent](ctx, r.c, "Transfer", topicAddresses(filter.From), topicAddresses(filter.To))
+
+	return &TransferStream{
+		s,
+		err,
+	}
+}
+
+func topicAddresses(addrs []common.Address) []common.Hash {
+	out := make([]common.Hash, len(addrs))
+	for i, a := range addrs {
+		out[i] = common.BytesToHash(a[:])
+	}
+
+	return out
+}
+
+// From sets the inclusive start of a stream.
+func (s *TransferStream) From(n uint64) *TransferStream {
+	if s.err != nil {
+		return s
+	}
+
+	return &TransferStream{
+		s.s.From(n),
+		nil,
+	}
+}
+
+// Resume starts from a saved cursor.
+func (s *TransferStream) Resume(c evmkit.Cursor) *TransferStream {
+	if s.err != nil {
+		return s
+	}
+
+	return &TransferStream{
+		s.s.Resume(c),
+		nil,
+	}
+}
+
+// Unconfirmed requests removal events for logs observed at the head.
+func (s *TransferStream) Unconfirmed() *TransferStream {
+	if s.err != nil {
+		return s
+	}
+
+	return &TransferStream{
+		s.s.Unconfirmed(),
+		nil,
+	}
+}
+
+// Watch follows live transfers.
+func (s *TransferStream) Watch() iter.Seq2[TransferEvent, error] {
+	if s.err != nil {
+		return s.failure()
+	}
+
+	return transferEvents(s.s.Watch())
+}
+
+// Between reads past transfers across an inclusive block range.
+func (s *TransferStream) Between(from uint64, to evmkit.BlockRef) iter.Seq2[TransferEvent, error] {
+	if s.err != nil {
+		return s.failure()
+	}
+
+	return transferEvents(s.s.Between(from, to))
+}
+
+func (s *TransferStream) failure() iter.Seq2[TransferEvent, error] {
+	return func(yield func(TransferEvent, error) bool) {
+		yield(TransferEvent{}, s.err)
+	}
+}
+
+func transferEvents(source iter.Seq2[contract.Event[TransferEvent], error]) iter.Seq2[TransferEvent, error] {
+	return func(yield func(TransferEvent, error) bool) {
+		for event, err := range source {
+			v := event.Value
+
+			v.Raw = event.Raw
+			if !yield(v, err) {
+				return
+			}
+		}
+	}
+}

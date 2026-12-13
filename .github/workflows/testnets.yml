@@ -1,0 +1,32 @@
+name: Testnet smoke checks
+on:
+  schedule:
+    - cron: '35 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        network:
+          - name: Ethereum Sepolia
+            chain: 11155111
+            rpc: https://ethereum-sepolia-rpc.publicnode.com
+          - name: Base Sepolia
+            chain: 84532
+            rpc: https://sepolia.base.org
+          - name: Arbitrum Sepolia
+            chain: 421614
+            rpc: https://sepolia-rollup.arbitrum.io/rpc
+    name: ${{ matrix.network.name }}
+    env:
+      EVM_TEST_CHAIN_ID: ${{ matrix.network.chain }}
+      EVM_TEST_RPC: ${{ matrix.network.rpc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.x
+      - run: go test -run '^TestTestnetRead$' -count=1 .
