@@ -10,14 +10,14 @@
 
 ## Quick start
 
-Requires Go 1.26 or newer. From an existing Go module, install evmkit and set an Ethereum RPC endpoint.
+Requires Go 1.26 or newer. Run these commands from your Go project. If you are starting in an empty project directory, initialize it with `go mod init example.com/myapp` first.
 
 ```sh
-go get github.com/bpradana/evmkit
+go get github.com/bpradana/evmkit@latest
 export EVM_RPC=https://ethereum-rpc.publicnode.com
 ```
 
-This program reads a native balance on Ethereum mainnet. The chain preset checks the endpoint’s chain ID, and read-only mode restricts RPC calls to reads.
+Save this program as `main.go`, then run `go run .` to read a native balance on Ethereum mainnet. The chain preset checks the endpoint’s chain ID, and read-only mode restricts RPC calls to reads.
 
 ```go
 package main
@@ -60,12 +60,26 @@ func main() {
 }
 ```
 
-### Try a payment without an RPC or private key
-
-From a checkout, run the simulated payment. It drops the RPC response after the node accepts the transaction, retries with the same payment ID, and checks that the recipient was credited once.
+## Install the CLI
 
 ```sh
-go test ./docs/examples/payments -run '^TestRecoverPayment$' -v
+go install github.com/bpradana/evmkit/cmd/evmkit@latest
+```
+
+With your Go binary directory on `PATH`, run the generator from your contract project. The input and output paths are relative to that directory.
+
+```sh
+evmkit gen -abi ./out/Vault.sol/Vault.json -pkg vault -out ./bindings/vault
+```
+
+See the [CLI guide](docs/cli.md) for locating the executable, pinning the version, and checking generated bindings in CI.
+
+## Try a payment without an RPC or private key
+
+From a Go module with evmkit added, run the published payment recovery test. It drops the RPC response after the node accepts the transaction, retries with the same payment ID, and checks that the recipient was credited once. Use a [scratch Go module](docs/examples/README.md#prepare-a-module-for-test-examples) if you want to keep example test dependencies out of your application.
+
+```sh
+go test -mod=mod github.com/bpradana/evmkit/docs/examples/payments -run '^TestRecoverPayment$' -v
 ```
 
 For a real payment, use a funded testnet signer first. Persist the payment ID and configure a durable journal before relying on retries across restarts. [Send and recover transactions](docs/transactions.md) · [Journal setup](docs/journals.md)
@@ -88,4 +102,4 @@ For a real payment, use a funded testnet signer first. Persist the payment ID an
 
 evmkit is in pre-release development. The [implementation status](docs/status.md) lists current limitations and the remaining release gates.
 
-Contributions are welcome. Run `go test ./...` and `golangci-lint run` before submitting changes. [Contribution guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [MIT license](LICENSE)
+Contributions are welcome. [Contribution guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [MIT license](LICENSE)

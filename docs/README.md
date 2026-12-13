@@ -1,6 +1,6 @@
 # Documentation
 
-Start with [one read request](getting-started.md) or run one of the [examples](examples/README.md). The examples are Go packages with tests and run from the repository root.
+Start with [one read request](getting-started.md) or run one of the [examples](examples/README.md). The read examples run from their published Go package paths. The test examples run from a Go module that depends on evmkit.
 
 | Guide | What it covers |
 | --- | --- |

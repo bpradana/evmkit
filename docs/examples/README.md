@@ -1,6 +1,6 @@
 # Runnable examples
 
-Run these commands from the repository root with Go 1.26 or newer. The read examples use `EVM_RPC` and make read-only requests. The payment test uses an in-process chain.
+Use Go 1.26 or newer. The read examples run directly from their published package paths and use `EVM_RPC` for read-only requests. The test examples use an in-process chain.
 
 | Example | Files | Demonstrates |
 | --- | --- | --- |
@@ -15,34 +15,49 @@ Run these commands from the repository root with Go 1.26 or newer. The read exam
 
 ## Read Ethereum mainnet
 
+Run these versioned package commands from any directory.
+
 ```sh
 export EVM_RPC=https://ethereum-rpc.publicnode.com
 
-go run ./docs/examples/balance \
+go run github.com/bpradana/evmkit/docs/examples/balance@latest \
   0x000000000000000000000000000000000000dEaD
 
-go run ./docs/examples/erc20 \
+go run github.com/bpradana/evmkit/docs/examples/erc20@latest \
   0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 \
   0x000000000000000000000000000000000000dEaD
 
-EVM_RPC=https://eth.drpc.org go run ./docs/examples/events \
+EVM_RPC=https://eth.drpc.org go run github.com/bpradana/evmkit/docs/examples/events@latest \
   0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 \
   22000000 22000000
 
-go run ./docs/examples/multicall \
+go run github.com/bpradana/evmkit/docs/examples/multicall@latest \
   0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 \
   0x000000000000000000000000000000000000dEaD \
   0x0000000000000000000000000000000000000001
 
-go run ./docs/examples/ens vitalik.eth
+go run github.com/bpradana/evmkit/docs/examples/ens@latest vitalik.eth
 ```
 
 The token address is Ethereum mainnet USDC. The history command prints the block height, log index, transaction hash, participants, and raw amount. The history command uses a separate endpoint that serves the older example block. Choose a recent block or a provider with historical log support if an endpoint rejects the request. [Event guide](../events.md)
 
+## Prepare a module for test examples
+
+Run the test examples from a Go module that depends on evmkit. If you want to keep the tests separate from your application, create a scratch module first.
+
+```sh
+mkdir evmkit-example-tests
+cd evmkit-example-tests
+go mod init example.com/evmkit-example-tests
+go get github.com/bpradana/evmkit@latest
+```
+
+The commands below use the version selected in that module. The `-mod=mod` flag lets Go add dependencies needed by the examples to the module’s `go.mod` and `go.sum`.
+
 ## Run the payment recovery test
 
 ```sh
-go test ./docs/examples/payments -run '^TestRecoverPayment$' -v
+go test -mod=mod github.com/bpradana/evmkit/docs/examples/payments -run '^TestRecoverPayment$' -v
 ```
 
 The test sends two simulated ETH with a stable payment ID, injects a lost reply after acceptance, and checks that a retry reuses the original transaction hash. The test uses an in-memory journal. For recovery after process restarts, configure a [durable journal](../journals.md).
@@ -50,8 +65,8 @@ The test sends two simulated ETH with a stable payment ID, injects a lost reply 
 ## Preview and deploy on the local test chain
 
 ```sh
-go test ./docs/examples/dryrun -run '^TestPreviewLeavesStateUnchanged$' -v
-go test ./docs/examples/deployment -run '^TestDeployThenReadAnswer$' -v
+go test -mod=mod github.com/bpradana/evmkit/docs/examples/dryrun -run '^TestPreviewLeavesStateUnchanged$' -v
+go test -mod=mod github.com/bpradana/evmkit/docs/examples/deployment -run '^TestDeployThenReadAnswer$' -v
 ```
 
 The dry run verifies both balances and nonce usage. The deployment runs initialization bytecode locally, mines a block, and calls the new contract at the address returned by its receipt.
@@ -59,5 +74,5 @@ The dry run verifies both balances and nonce usage. The deployment runs initiali
 ## Run all example tests
 
 ```sh
-go test ./docs/examples/...
+go test -mod=mod github.com/bpradana/evmkit/docs/examples/...
 ```

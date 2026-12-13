@@ -37,12 +37,13 @@ Call `Mine` before waiting for a successful send when the test controls block pr
 
 `evmtest.FakeRPC` implements `evmkit.Transport`. Set responses with `On(method).Return(value)` and provider errors with `On(method).Fail(failure)`. Register an `eth_chainId` response for client construction. Inspect `Requests()` to verify the method, block reference, or arguments your code sent. This approach is useful for ABI decoding and provider errors because it requires no node or external service.
 
-## Run the available suites
+## Run tests in your project
+
+Add the package to your Go module, then run your application tests as usual.
 
 ```sh
+go get github.com/bpradana/evmkit/evmtest@latest
 go test ./...
-go test -race -cover ./...
-go test ./docs/examples/...
 ```
 
-The SQLite test requires CGO. To exercise the Redis tests, set `EVM_TEST_REDIS` to a disposable Redis 7.2 or newer instance with AOF enabled. The read-only testnet smoke checks use `EVM_TEST_RPC` and `EVM_TEST_CHAIN_ID`. Use public or dedicated test endpoints for those checks. [Contribution guide](../CONTRIBUTING.md)
+To run evmkit’s published examples, follow the [scratch module setup](examples/README.md#prepare-a-module-for-test-examples). For evmkit’s own CI and adapter suites, see the [contribution guide](../CONTRIBUTING.md).
