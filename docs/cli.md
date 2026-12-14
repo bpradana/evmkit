@@ -12,7 +12,7 @@ Go installs the executable in `GOBIN`, or the `bin` directory under the first en
 
 Run these commands from your own project. For reproducible builds, replace `@latest` with the module version you use in your application.
 
-`evmkit help` lists commands. Use `evmkit <command> --help` for options, or `evmkit completion --help` to generate shell completions.
+Use two dashes for long options, such as `--abi`. Use `evmkit help` to list commands, `evmkit <command> -h` for command help, or `evmkit completion --help` for shell completions.
 
 ## Diagnose an RPC
 

@@ -15,16 +15,16 @@ func TestJournalValidatesAndRedactsStoreURL(t *testing.T) {
 			"required",
 		},
 		{
-			[]string{"ls", "-store", "http://user:secret@invalid", "-chain-id", "1"},
+			[]string{"ls", "--store", "http://user:secret@invalid", "--chain-id", "1"},
 			"redis://",
 		},
 		{
-			[]string{"ls", "-store", "redis://localhost", "-chain-id", "1", "-from", "0x1"},
+			[]string{"ls", "--store", "redis://localhost", "--chain-id", "1", "--from", "0x1"},
 			"invalid address",
 		},
 		{
-			[]string{"repair", "-store", "redis://localhost", "-chain-id", "1", "-rpc", ""},
-			"-rpc is required",
+			[]string{"repair", "--store", "redis://localhost", "--chain-id", "1", "--rpc", ""},
+			"--rpc is required",
 		},
 	} {
 		err := run(t.Context(), append([]string{"journal"}, tc.args...))

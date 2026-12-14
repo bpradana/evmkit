@@ -7,7 +7,7 @@ import (
 
 func TestDoctorRejectsUnsupportedEndpointAndFlags(t *testing.T) {
 	for _, args := range [][]string{{
-		"-timeout",
+		"--timeout",
 		"invalid",
 		"http://mock.invalid",
 	}, {

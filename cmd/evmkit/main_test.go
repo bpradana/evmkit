@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -43,13 +42,13 @@ func TestCommandRouting(t *testing.T) {
 	}
 }
 
-func TestCobraHelpAndLegacyFlags(t *testing.T) {
+func TestCobraHelp(t *testing.T) {
 	root := newRootCommand()
 
 	var output bytes.Buffer
 
 	root.SetOut(&output)
-	root.SetArgs([]string{"journal", "repair", "--help"})
+	root.SetArgs([]string{"journal", "repair", "-h"})
 
 	if err := root.ExecuteContext(t.Context()); err != nil {
 		t.Fatal(err)
@@ -58,11 +57,11 @@ func TestCobraHelpAndLegacyFlags(t *testing.T) {
 	if !strings.Contains(output.String(), "--key-env") || !strings.Contains(output.String(), "--chain-id") {
 		t.Fatalf("missing local or inherited flags: %s", output.String())
 	}
+}
 
-	args := []string{"gen", "-abi", "-input.json", "-pkg=vault", "-check", "--", "-watch"}
-	want := []string{"gen", "--abi", "-input.json", "--pkg=vault", "--check", "--", "-watch"}
-
-	if got := normalizeLegacyFlags(newRootCommand(), args); !slices.Equal(got, want) {
-		t.Fatalf("normalized flags = %v, want %v", got, want)
+func TestCobraRejectsSingleDashLongFlags(t *testing.T) {
+	err := run(t.Context(), []string{"gen", "-abi", "contract.json", "--pkg", "bindings"})
+	if err == nil || !strings.Contains(err.Error(), "unknown shorthand flag") {
+		t.Fatalf("expected a Cobra shorthand flag error for -abi, got %v", err)
 	}
 }
