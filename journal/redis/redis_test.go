@@ -1,4 +1,4 @@
-package journal
+package redisjournal
 
 import (
 	"encoding/json"
@@ -13,7 +13,7 @@ import (
 )
 
 func TestRedisScopesEntriesToChain(t *testing.T) {
-	store := Redis(nil, "", 1337)
+	store := New(nil, "", 1337)
 	if store.prefix != "evmkit" {
 		t.Fatalf("default prefix = %q", store.prefix)
 	}
@@ -48,7 +48,7 @@ func TestRedisDurableStateTransitions(t *testing.T) {
 		_ = rdb.Close()
 	})
 
-	j := Redis(rdb, "evmkit-test-journal", 1337)
+	j := New(rdb, "evmkit-test-journal", 1337)
 	ctx := t.Context()
 
 	address := common.HexToAddress("0xff")
@@ -112,7 +112,7 @@ func TestRedisIndexesExistingJournal(t *testing.T) {
 		_ = rdb.Close()
 	})
 
-	j := Redis(rdb, "evmkit-test-index-upgrade", 1337)
+	j := New(rdb, "evmkit-test-index-upgrade", 1337)
 	address := common.HexToAddress("0xfe")
 	key := j.key(address)
 	nonce := uint64(math.MaxUint64)

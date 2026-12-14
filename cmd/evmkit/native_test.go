@@ -189,7 +189,7 @@ func TestNativeGeneratorResolvesInputNameConflicts(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"Deploy(ctx context.Context, wallet *evmkit.Wallet, wallet2 [20]uint8, pending2 bool, opts ...evmkit.TxOption)",
+		"Deploy(ctx context.Context, wallet *evmkit.Wallet, wallet2 common.Address, pending2 bool, opts ...evmkit.TxOption)",
 		"Read(ctx context.Context, context bool, at2 uint64, block2 uint64, uint82 uint64, at ...evmkit.BlockRef)",
 		"Pay(ctx context.Context, arg02 uint64, arg0 uint64, value2 uint64, opts2 uint64, arg4 uint64, same uint64, same3 uint64, same2 uint64, arg8 uint64, arg9 uint64, value *big.Int, opts ...evmkit.TxOption)",
 		"[]any{arg02, arg0, value2, opts2, arg4, same, same3, same2, arg8, arg9}",

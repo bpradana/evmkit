@@ -71,6 +71,7 @@ type Hooks struct {
 	OnReplace  func(TxInfo)
 	OnReorg    func(TxInfo)
 	OnFailover func(endpoint string)
+	OnRetry    func(context.Context, string)
 }
 
 type wireRequest struct {
@@ -187,7 +188,7 @@ func (c *Client) writeGuard(method string) error {
 
 func readMethod(method string) bool {
 	switch method {
-	case "eth_chainId", "eth_blockNumber", "eth_call", "eth_estimateGas", "eth_feeHistory", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_createAccessList", "net_version", "net_listening", "net_peerCount", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction":
+	case "eth_chainId", "eth_blockNumber", "eth_call", "eth_simulateV1", "eth_estimateGas", "eth_feeHistory", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_createAccessList", "net_version", "net_listening", "net_peerCount", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction":
 		return true
 	}
 
@@ -253,6 +254,10 @@ func (c *Client) route(ctx context.Context, req *Request) (*Response, error) {
 
 			if err := pause(ctx, delay); err != nil {
 				return nil, errors.Join(last, err)
+			}
+
+			if c.hooks.OnRetry != nil {
+				c.hooks.OnRetry(ctx, req.Method)
 			}
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"math/big"
 	"reflect"
 
 	"github.com/bpradana/evmkit"
@@ -16,6 +17,30 @@ import (
 type EventStream[T any] struct {
 	stream *evmkit.LogStream
 	event  abi.Event
+}
+
+// IndexedTopics encodes alternatives for an indexed event topic. An empty
+// slice matches any value at that position.
+func IndexedTopics[T any](values []T) ([]common.Hash, error) {
+	alternatives := make([]any, len(values))
+	for i, value := range values {
+		if n, ok := any(value).(*big.Int); ok && n == nil {
+			return nil, fmt.Errorf("contract: nil integer topic at index %d", i)
+		}
+
+		if r := reflect.ValueOf(value); r.Kind() == reflect.Array && r.Len() > common.HashLength {
+			return nil, fmt.Errorf("contract: topic at index %d exceeds %d bytes", i, common.HashLength)
+		}
+
+		alternatives[i] = value
+	}
+
+	topics, err := abi.MakeTopics(alternatives)
+	if err != nil {
+		return nil, err
+	}
+
+	return topics[0], nil
 }
 
 // Events creates a stream with optional alternatives for indexed topics.
@@ -104,35 +129,11 @@ func (s *EventStream[T]) decode(logs iter.Seq2[evmkit.Log, error]) iter.Seq2[Eve
 			}
 
 			if err == nil {
-				data := s.event.Inputs.NonIndexed()
-				if len(data) > 0 && err == nil {
-					var values []any
+				var values []any
 
-					values, err = data.Unpack(l.Data)
-					if err == nil {
-						err = assignStruct(reflect.ValueOf(&result.Value).Elem(), data, values)
-					}
-				}
-
-				var indexed abi.Arguments
-
-				for _, arg := range s.event.Inputs {
-					if arg.Indexed {
-						indexed = append(indexed, arg)
-					}
-				}
-
-				topics := l.Topics
-				if !s.event.Anonymous {
-					if len(topics) == 0 || topics[0] != s.event.ID {
-						err = fmt.Errorf("contract: unexpected event selector")
-					} else {
-						topics = topics[1:]
-					}
-				}
-
+				values, err = eventValues(s.event, l)
 				if err == nil {
-					err = abi.ParseTopics(&result.Value, indexed, topics)
+					err = assignStruct(reflect.ValueOf(&result.Value).Elem(), s.event.Inputs, values)
 				}
 			}
 
@@ -141,4 +142,53 @@ func (s *EventStream[T]) decode(logs iter.Seq2[evmkit.Log, error]) iter.Seq2[Eve
 			}
 		}
 	}
+}
+
+func eventValues(event abi.Event, log evmkit.Log) ([]any, error) {
+	topics := log.Topics
+	if !event.Anonymous {
+		if len(topics) == 0 || topics[0] != event.ID {
+			return nil, fmt.Errorf("contract: unexpected event selector")
+		}
+
+		topics = topics[1:]
+	}
+
+	data, err := event.Inputs.NonIndexed().Unpack(log.Data)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(topics)+len(data) != len(event.Inputs) {
+		return nil, fmt.Errorf("contract: unexpected event argument count")
+	}
+
+	values := make([]any, 0, len(event.Inputs))
+	for _, arg := range event.Inputs {
+		if !arg.Indexed {
+			values = append(values, data[0])
+			data = data[1:]
+
+			continue
+		}
+
+		if len(topics) == 0 {
+			return nil, fmt.Errorf("contract: missing indexed event topic")
+		}
+
+		if arg.Type.T == abi.TupleTy {
+			values = append(values, topics[0])
+		} else {
+			var parsed = make(map[string]any, 1)
+			if err := abi.ParseTopicsIntoMap(parsed, abi.Arguments{arg}, topics[:1]); err != nil {
+				return nil, err
+			}
+
+			values = append(values, parsed[arg.Name])
+		}
+
+		topics = topics[1:]
+	}
+
+	return values, nil
 }

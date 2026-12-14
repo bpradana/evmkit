@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -340,5 +341,84 @@ func TestEndpointLimitHonorsContextWhileQueued(t *testing.T) {
 
 	if err := ep.limit(t.Context(), 1); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRoutingPoliciesAndRetryHook(t *testing.T) {
+	const (
+		first  = "http://first.invalid"
+		second = "http://second.invalid"
+	)
+
+	for _, tc := range []struct {
+		name string
+		opt  Option
+		want []string
+	}{
+		{
+			name: "failover",
+			opt:  Failover(),
+			want: []string{first, first},
+		},
+		{
+			name: "round robin",
+			opt:  RoundRobin(),
+			want: []string{first, second},
+		},
+		{
+			name: "fastest",
+			opt:  Fastest(),
+			want: []string{second, second},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var endpoints []string
+
+			c := clientFor(t, func(_ context.Context, url string, _ wireRequest) (any, error) {
+				endpoints = append(endpoints, url)
+				return "0x1", nil
+			}, WithRPC(first, second), tc.opt)
+
+			c.endpoints[0].latency.Store(int64(time.Hour))
+			c.endpoints[1].latency.Store(1)
+
+			for range 2 {
+				if _, err := c.BlockNumber(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if !slices.Equal(endpoints, tc.want) {
+				t.Fatalf("routed to %v, want %v", endpoints, tc.want)
+			}
+		})
+	}
+
+	var (
+		calls   int
+		retried string
+	)
+
+	c := clientFor(t, func(_ context.Context, _ string, _ wireRequest) (any, error) {
+		calls++
+		if calls == 1 {
+			return &wireError{
+				Code:    -32603,
+				Message: "temporarily unavailable",
+			}, nil
+		}
+
+		return "0x2", nil
+	}, WithRetry(1, func(int) time.Duration {
+		return 0
+	}), WithHooks(Hooks{
+		OnRetry: func(_ context.Context, method string) {
+			retried = method
+		},
+	}))
+
+	head, err := c.BlockNumber(t.Context())
+	if err != nil || head != 2 || retried != "eth_blockNumber" || calls != 2 {
+		t.Fatalf("head = %d, calls = %d, retry = %q, error = %v", head, calls, retried, err)
 	}
 }

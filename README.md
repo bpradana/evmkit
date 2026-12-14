@@ -10,7 +10,7 @@
 
 ## Quick start
 
-Requires Go 1.26 or newer. Run these commands from your Go project. If you are starting in an empty project directory, initialize it with `go mod init example.com/myapp` first.
+Requires Go 1.25 or newer. Run these commands from your Go project. If you are starting in an empty project directory, initialize it with `go mod init example.com/myapp` first.
 
 ```sh
 go get github.com/bpradana/evmkit@latest
@@ -59,6 +59,12 @@ func main() {
 	fmt.Printf("%s ETH\n", units.FormatEther(balance))
 }
 ```
+
+## Examples
+
+- [Recover a payment after a lost RPC response](docs/examples/payments/payment_test.go)
+- [Deploy a contract and read its receipt](docs/examples/deployment/deployment_test.go)
+- [Browse all runnable examples](docs/examples/README.md)
 
 ## Install the CLI
 

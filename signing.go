@@ -91,6 +91,11 @@ func (w *Wallet) SignTypedData(ctx context.Context, data apitypes.TypedData) ([]
 	return w.signHash(ctx, common.BytesToHash(hash))
 }
 
+// SignDigest signs an already-computed digest without adding a message prefix.
+func (w *Wallet) SignDigest(ctx context.Context, digest common.Hash) ([]byte, error) {
+	return w.signHash(ctx, digest)
+}
+
 func (w *Wallet) signHash(ctx context.Context, hash common.Hash) ([]byte, error) {
 	if w.c.cfg.Mode == "read_only" {
 		return nil, ErrReadOnly
@@ -112,13 +117,15 @@ func (w *Wallet) signHash(ctx context.Context, hash common.Hash) ([]byte, error)
 func (w *Wallet) signTx(ctx context.Context, tx *types.Transaction) (*types.Transaction, error) {
 	chain := new(big.Int).SetUint64(w.c.ChainID())
 	scheme := types.LatestSignerForChainID(chain)
+	payload := scheme.Hash(tx)
+	txType := tx.Type()
 
 	signed, err := w.signer.SignTx(ctx, tx, new(big.Int).Set(chain))
 	if err != nil {
 		return nil, err
 	}
 
-	if signed == nil || signed.ChainId().Cmp(chain) != 0 || signed.Type() != tx.Type() || scheme.Hash(signed) != scheme.Hash(tx) {
+	if signed == nil || signed.ChainId().Cmp(chain) != 0 || signed.Type() != txType || scheme.Hash(signed) != payload {
 		return nil, errors.New("evmkit: signer changed transaction payload or chain")
 	}
 

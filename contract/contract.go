@@ -116,6 +116,23 @@ func Call[T any](ctx context.Context, c *Contract, method string, args ...any) (
 	return CallAt[T](ctx, c, evmkit.Latest, method, args...)
 }
 
+// AddCall queues a typed contract read in a Multicall batch. Use the returned
+// value with the results of Multi.Do to decode the output.
+func AddCall[T any](batch *evmkit.Multi, c *Contract, method string, args ...any) (evmkit.MultiValue[T], error) {
+	if m, ok := c.abi.Methods[method]; !ok || !m.IsConstant() {
+		return evmkit.MultiValue[T]{}, fmt.Errorf("contract: %q is not a read method", method)
+	}
+
+	data, err := c.Pack(method, args...)
+	if err != nil {
+		return evmkit.MultiValue[T]{}, err
+	}
+
+	return evmkit.AddMulti(batch, c.Address(), data, func(output []byte) (T, error) {
+		return Decode[T](c, method, output)
+	}), nil
+}
+
 // CallAt executes a method at a selected block and decodes its result as T.
 func CallAt[T any](ctx context.Context, c *Contract, at evmkit.BlockRef, method string, args ...any) (T, error) {
 	var zero T
@@ -263,20 +280,47 @@ func assign(dest, src reflect.Value, field string) error {
 
 // Write ABI-encodes a wallet transaction with zero native value.
 func Write(ctx context.Context, c *Contract, w *evmkit.Wallet, method string, args []any, opts ...evmkit.TxOption) *evmkit.Pending {
-	return WriteValue(ctx, c, w, nil, method, args, opts...)
+	return c.Method(method, args...).Send(ctx, w, opts...)
 }
 
 // WriteValue ABI-encodes a wallet transaction with an optional native value.
 func WriteValue(ctx context.Context, c *Contract, w *evmkit.Wallet, value *big.Int, method string, args []any, opts ...evmkit.TxOption) *evmkit.Pending {
-	data, err := c.Pack(method, args...)
-	if err != nil {
-		return evmkit.Failed(err)
+	return c.Method(method, args...).SendValue(ctx, w, value, opts...)
+}
+
+// MethodCall is an ABI-encoded call ready to submit through a wallet.
+type MethodCall struct {
+	to   common.Address
+	data []byte
+	err  error
+}
+
+// Method ABI-encodes a method and its arguments for submission.
+func (c *Contract) Method(name string, args ...any) MethodCall {
+	data, err := c.Pack(name, args...)
+
+	return MethodCall{
+		to:   c.address,
+		data: data,
+		err:  err,
+	}
+}
+
+// Send submits the method call with zero native value.
+func (m MethodCall) Send(ctx context.Context, w *evmkit.Wallet, opts ...evmkit.TxOption) *evmkit.Pending {
+	return m.SendValue(ctx, w, nil, opts...)
+}
+
+// SendValue submits the method call with the supplied native value in wei.
+func (m MethodCall) SendValue(ctx context.Context, w *evmkit.Wallet, value *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+	if m.err != nil {
+		return evmkit.Failed(m.err)
 	}
 
 	return w.Send(ctx, evmkit.Tx{
-		To:    c.address,
+		To:    m.to,
 		Value: value,
-		Data:  data,
+		Data:  m.data,
 	}, opts...)
 }
 

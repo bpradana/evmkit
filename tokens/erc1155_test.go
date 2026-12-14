@@ -9,10 +9,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-func TestNFTReadAndBatchValidation(t *testing.T) {
+func TestERC1155ReadAndBatchValidation(t *testing.T) {
 	fake := new(evmtest.FakeRPC)
 	fake.On("eth_chainId").Return("0x1")
-	fake.On("eth_call").Return("0x0000000000000000000000000000000000000000000000000000000000000011")
 	fake.On("eth_call").Return("0x0000000000000000000000000000000000000000000000000000000000000007")
 
 	c, err := evmkit.Dial(t.Context(), "http://mock.invalid", evmkit.WithTransport(fake))
@@ -25,17 +24,7 @@ func TestNFTReadAndBatchValidation(t *testing.T) {
 	})
 
 	a := common.HexToAddress("0x123")
-	erc721 := ERC721(c, a)
-
-	owner, err := erc721.OwnerOf(t.Context(), big.NewInt(1))
-	if err != nil || owner != common.HexToAddress("0x11") {
-		t.Fatalf("owner = %s, %v", owner, err)
-	}
-
-	if _, err = erc721.TokenURI(t.Context(), nil); err == nil {
-		t.Fatal("nil token id accepted")
-	}
-
+	owner := common.HexToAddress("0x11")
 	erc1155 := ERC1155(c, a)
 
 	balance, err := erc1155.BalanceOf(t.Context(), owner, big.NewInt(2))
@@ -50,9 +39,5 @@ func TestNFTReadAndBatchValidation(t *testing.T) {
 	wallet := c.WithSigner(nil)
 	if err = erc1155.WithWallet(wallet).SafeBatchTransferFrom(t.Context(), a, owner, []*big.Int{big.NewInt(1)}, []*big.Int{big.NewInt(-1)}, nil).Err(); err == nil {
 		t.Fatal("negative NFT amount accepted")
-	}
-
-	if err = erc721.WithWallet(wallet).Approve(t.Context(), owner, nil).Err(); err == nil {
-		t.Fatal("nil ERC-721 token id accepted")
 	}
 }

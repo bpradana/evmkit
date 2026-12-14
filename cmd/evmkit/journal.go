@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/bpradana/evmkit"
-	"github.com/bpradana/evmkit/journal"
+	"github.com/bpradana/evmkit/journal/redis"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
@@ -68,7 +68,7 @@ func newJournalCommand() *cobra.Command {
 	return cmd
 }
 
-func (o journalOptions) withStore(ctx context.Context, action func(context.Context, *journal.RedisStore) error) error {
+func (o journalOptions) withStore(ctx context.Context, action func(context.Context, *redisjournal.RedisStore) error) error {
 	if o.storeURL == "" || o.chainID == 0 {
 		return errors.New("journal: --store and --chain-id are required")
 	}
@@ -86,11 +86,11 @@ func (o journalOptions) withStore(ctx context.Context, action func(context.Conte
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	return action(ctx, journal.Redis(backend, o.prefix, o.chainID))
+	return action(ctx, redisjournal.New(backend, o.prefix, o.chainID))
 }
 
 func listJournal(ctx context.Context, output io.Writer, opts journalOptions, sender string) error {
-	return opts.withStore(ctx, func(ctx context.Context, store *journal.RedisStore) error {
+	return opts.withStore(ctx, func(ctx context.Context, store *redisjournal.RedisStore) error {
 		address, err := evmkit.ParseAddress(sender)
 		if err != nil {
 			return err
@@ -124,7 +124,7 @@ func listJournal(ctx context.Context, output io.Writer, opts journalOptions, sen
 }
 
 func repairJournal(ctx context.Context, opts journalOptions, endpoint, keyName string) error {
-	return opts.withStore(ctx, func(ctx context.Context, store *journal.RedisStore) error {
+	return opts.withStore(ctx, func(ctx context.Context, store *redisjournal.RedisStore) error {
 		if endpoint == "" {
 			return errors.New("journal repair: --rpc is required")
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"iter"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/bpradana/evmkit"
@@ -74,5 +75,60 @@ func TestEventDecodeIndexedAndDataFields(t *testing.T) {
 		if err == nil {
 			t.Fatal("wrong selector accepted")
 		}
+	}
+}
+
+func TestTypedTopicsAndUnnamedEventInputs(t *testing.T) {
+	address := common.HexToAddress("0x0102")
+
+	topics, err := IndexedTopics([]common.Address{address})
+	if err != nil || len(topics) != 1 || topics[0] != common.BytesToHash(address[:]) {
+		t.Fatalf("address topics = %v, %v", topics, err)
+	}
+
+	if wildcard, err := IndexedTopics([]common.Hash(nil)); err != nil || len(wildcard) != 0 {
+		t.Fatalf("wildcard = %v, %v", wildcard, err)
+	}
+
+	if _, err := IndexedTopics([]*big.Int{nil}); err == nil {
+		t.Fatal("nil integer topic accepted")
+	}
+
+	if _, err := IndexedTopics([][33]byte{{}}); err == nil {
+		t.Fatal("oversized topic accepted")
+	}
+
+	spec, err := ParseABI(strings.NewReader(`[{"type":"event","name":"Anon","anonymous":true,"inputs":[{"name":"","type":"address","indexed":true},{"name":"","type":"uint64","indexed":false}]}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	event := spec.Events["Anon"]
+
+	data, err := event.Inputs.NonIndexed().Pack(uint64(25))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	log := evmkit.Log{
+		Log: types.Log{
+			Topics: topics,
+			Data:   data,
+		},
+	}
+
+	values, err := eventValues(event, log)
+	if err != nil || len(values) != 2 || values[0] != address || values[1] != uint64(25) {
+		t.Fatalf("event values = %v, %v", values, err)
+	}
+
+	log.Topics = nil
+	if _, err := eventValues(event, log); err == nil {
+		t.Fatal("accepted missing indexed field")
+	}
+
+	log.Data = data[:3]
+	if _, err := eventValues(event, log); err == nil {
+		t.Fatal("accepted incomplete data")
 	}
 }

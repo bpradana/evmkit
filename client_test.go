@@ -14,8 +14,10 @@ import (
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/evmtest"
 	"github.com/bpradana/evmkit/units"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -156,5 +158,92 @@ func TestClientDecodesRevertReasonAndTrace(t *testing.T) {
 	var revert *evmkit.RevertError
 	if !errors.As(err, &revert) || revert.Reason != "always reverts" || !strings.Contains(string(revert.Trace), "CALL") || revert.Simulated {
 		t.Fatalf("revert = %+v; cause %v", revert, err)
+	}
+}
+
+func ExampleLogStream_Watch() {
+	ctx := context.Background()
+	rpc := new(evmtest.FakeRPC)
+	rpc.On("eth_chainId").Return("0x539")
+	rpc.On("eth_blockNumber").Return("0x2")
+	rpc.On("eth_getLogs").Return([]types.Log{
+		{
+			BlockNumber: 2,
+			Topics:      []common.Hash{},
+		},
+	})
+
+	client, err := evmkit.Dial(ctx, "https://rpc.example", evmkit.WithTransport(rpc))
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	for event, err := range client.Events(ctx, ethereum.FilterQuery{}).From(2).Watch() {
+		if err != nil {
+			panic(err)
+		}
+
+		fmt.Println(event.BlockNumber)
+
+		break
+	}
+
+	// Output: 2
+}
+
+func TestNonceAndCodeAcceptBlockSelectors(t *testing.T) {
+	rpc := new(evmtest.FakeRPC)
+	rpc.On("eth_chainId").Return("0x1")
+	rpc.On("eth_getTransactionCount").Return("0x2a")
+	rpc.On("eth_getCode").Return("0x6000")
+
+	c, err := evmkit.Dial(t.Context(), "https://rpc.example", evmkit.WithTransport(rpc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = c.Close()
+	})
+
+	for _, at := range [][]evmkit.BlockRef{nil, {evmkit.Safe}, {evmkit.AtBlock(12)}, {evmkit.AtHash(common.HexToHash("0xff"))}} {
+		nonce, err := c.Nonce(t.Context(), common.Address{}, at...)
+		if err != nil || nonce != 42 {
+			t.Fatalf("nonce at %v = %d, %v", at, nonce, err)
+		}
+
+		code, err := c.Code(t.Context(), common.Address{}, at...)
+		if err != nil || hex.EncodeToString(code) != "6000" {
+			t.Fatalf("code at %v = %x, %v", at, code, err)
+		}
+	}
+
+	if _, err := c.Nonce(t.Context(), common.Address{}, evmkit.Safe, evmkit.Latest); err == nil {
+		t.Fatal("nonce accepted multiple selectors")
+	}
+
+	if _, err := c.Code(t.Context(), common.Address{}, evmkit.BlockRef("invalid")); err == nil {
+		t.Fatal("code accepted an invalid selector")
+	}
+
+	var requests []evmtest.Request
+
+	for _, req := range rpc.Requests() {
+		if req.Method == "eth_getCode" || req.Method == "eth_getTransactionCount" {
+			requests = append(requests, req)
+		}
+	}
+
+	if len(requests) != 8 {
+		t.Fatalf("got %d read requests, want 8", len(requests))
+	}
+
+	for index, want := range []string{`"pending"`, `"latest"`, `"safe"`, `"safe"`, `"0xc"`, `"0xc"`, `"blockHash"`, `"blockHash"`} {
+		if !strings.Contains(string(requests[index].Params[1]), want) {
+			t.Errorf("request %d = %s, want block parameter %s", index, requests[index].Params[1], want)
+		}
 	}
 }

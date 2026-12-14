@@ -20,6 +20,8 @@ type {{.ReturnType}} struct {
 {{template "fields" .ResultFields}}}
 
 {{end}}// {{.Name}} calls {{.Signature}}.
+{{if .Comment}}// {{.Comment}}
+{{end -}}
 {{if .ReadOnly}}func (r *Reader) {{template "signature" .}} {
 	var block evmkit.BlockRef = evmkit.Latest
 	if len(at) > 0 {
@@ -38,10 +40,21 @@ type {{.ReturnType}} struct {
 type {{.Name}}Event struct {
 {{template "fields" .Fields}}}
 
-// {{.Name}}Events filters {{.Signature}} by indexed topic alternatives.
-func (r *Reader) {{.Name}}Events(ctx context.Context, topics ...[]common.Hash) (*contract.EventStream[{{.Name}}Event], error) {
+// {{.Events}} filters {{.Signature}} by indexed topic alternatives.
+func (r *Reader) {{.Events}}(ctx context.Context, topics ...[]common.Hash) (*contract.EventStream[{{.Name}}Event], error) {
 	return contract.Events[{{.Name}}Event](ctx, r.c, {{printf "%q" .ABIName}}, topics...)
 }
+{{if .Indexed}}
+// {{.Filtered}} filters {{.Signature}} with typed indexed values.
+func (r *Reader) {{.Filtered}}(ctx context.Context{{range .Indexed}}, {{.Name}} []{{.Type}}{{end}}) (*contract.EventStream[{{.Name}}Event], error) {
+{{range .Indexed}}	topicsFor{{.Name}}, err := contract.IndexedTopics({{.Name}})
+	if err != nil {
+		return nil, err
+	}
+
+{{end}}	return r.{{.Events}}(ctx{{range .Indexed}}, topicsFor{{.Name}}{{end}})
+}
+{{end}}
 {{end}}
 
 {{define "error"}}

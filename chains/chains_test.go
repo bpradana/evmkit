@@ -85,3 +85,71 @@ func TestCustomCopiesEndpointsAndUsesDefaults(t *testing.T) {
 		t.Fatalf("unknown preset = %+v", unknown)
 	}
 }
+
+func TestAdditionalPresets(t *testing.T) {
+	for _, preset := range []struct {
+		chain    Chain
+		id       uint64
+		currency string
+	}{
+		{
+			chain:    Polygon(),
+			id:       137,
+			currency: "POL",
+		},
+		{
+			chain:    BSC(),
+			id:       56,
+			currency: "BNB",
+		},
+		{
+			chain:    Avalanche(),
+			id:       43114,
+			currency: "AVAX",
+		},
+		{
+			chain:    Linea(),
+			id:       59144,
+			currency: "ETH",
+		},
+		{
+			chain:    ZkSync(),
+			id:       324,
+			currency: "ETH",
+		},
+		{
+			chain:    BaseSepolia(),
+			id:       84532,
+			currency: "ETH",
+		},
+		{
+			chain:    ArbitrumSepolia(),
+			id:       421614,
+			currency: "ETH",
+		},
+		{
+			chain:    OptimismSepolia(),
+			id:       11155420,
+			currency: "ETH",
+		},
+		{
+			chain:    Hoodi(),
+			id:       560048,
+			currency: "ETH",
+		},
+		{
+			chain:    Anvil(),
+			id:       31337,
+			currency: "ETH",
+		},
+	} {
+		c := preset.chain
+		if c.ID != preset.id || c.Currency != preset.currency || len(c.RPC) == 0 {
+			t.Errorf("preset = %+v", c)
+		}
+	}
+
+	if Anvil().RPC[0] != "http://127.0.0.1:8545" || Anvil().Multicall3 != "" {
+		t.Fatal("Anvil should default to loopback and no deployed Multicall3")
+	}
+}

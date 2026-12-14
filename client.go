@@ -394,32 +394,81 @@ func (c *Client) Balance(ctx context.Context, addr common.Address, at ...BlockRe
 	return (*big.Int)(&v), nil
 }
 
-// Nonce reads the pending transaction count.
-func (c *Client) Nonce(ctx context.Context, addr common.Address) (uint64, error) {
-	return c.PendingNonceAt(ctx, addr)
+// Nonce reads the transaction count at a selected block. With no selector
+// it reads pending state for use in transaction submission.
+func (c *Client) Nonce(ctx context.Context, addr common.Address, at ...BlockRef) (uint64, error) {
+	if len(at) == 0 {
+		return c.PendingNonceAt(ctx, addr)
+	}
+
+	block, err := blockArg(at)
+	if err != nil {
+		return 0, err
+	}
+
+	var nonce hexutil.Uint64
+
+	err = c.RPC().CallContext(ctx, &nonce, "eth_getTransactionCount", addr, block)
+
+	return uint64(nonce), err
 }
 
-// Code reads the latest contract bytecode.
-func (c *Client) Code(ctx context.Context, addr common.Address) ([]byte, error) {
-	return c.CodeAt(ctx, addr, nil)
+// Code reads contract bytecode at a selected block, defaulting to latest.
+func (c *Client) Code(ctx context.Context, addr common.Address, at ...BlockRef) ([]byte, error) {
+	block, err := blockArg(at)
+	if err != nil {
+		return nil, err
+	}
+
+	var code hexutil.Bytes
+
+	err = c.RPC().CallContext(ctx, &code, "eth_getCode", addr, block)
+
+	return code, err
 }
 
 // Call executes eth_call at the requested block and decodes reverts.
 func (c *Client) Call(ctx context.Context, msg Call, at ...BlockRef) ([]byte, error) {
+	return c.call(ctx, msg, CallOverrides{}, at)
+}
+
+func (c *Client) call(ctx context.Context, msg Call, overrides CallOverrides, at []BlockRef) ([]byte, error) {
 	block, err := blockArg(at)
 	if err != nil {
 		return nil, err
 	}
 
 	args := callArgs(msg)
+	params := []any{args, block}
+
+	if overrides.State != nil || overrides.Block != nil {
+		state := overrides.State
+		if state == nil {
+			state = StateOverrides{}
+		}
+
+		params = append(params, state)
+		if overrides.Block != nil {
+			params = append(params, overrides.Block)
+		}
+	}
 
 	var result hexutil.Bytes
 
-	err = c.RPC().CallContext(ctx, &result, "eth_call", args, block)
+	err = c.RPC().CallContext(ctx, &result, "eth_call", params...)
 	if err != nil && errors.Is(err, ErrReverted) {
 		rev := c.decodeRevert(err, false)
 		if c.cfg.RevertTrace {
-			traceErr := c.RPC().CallContext(ctx, &rev.Trace, "debug_traceCall", args, block, map[string]string{"tracer": "callTracer"})
+			trace := map[string]any{"tracer": "callTracer"}
+			if overrides.State != nil {
+				trace["stateOverrides"] = overrides.State
+			}
+
+			if overrides.Block != nil {
+				trace["blockOverrides"] = overrides.Block
+			}
+
+			traceErr := c.RPC().CallContext(ctx, &rev.Trace, "debug_traceCall", args, block, trace)
 			if traceErr != nil && c.logger != nil {
 				c.logger.Debug("evmkit revert trace unavailable")
 			}
@@ -459,6 +508,18 @@ func callArgs(msg Call) map[string]any {
 
 	if msg.AccessList != nil {
 		args["accessList"] = msg.AccessList
+	}
+
+	if msg.BlobGasFeeCap != nil {
+		args["maxFeePerBlobGas"] = (*hexutil.Big)(msg.BlobGasFeeCap)
+	}
+
+	if len(msg.BlobHashes) > 0 {
+		args["blobVersionedHashes"] = msg.BlobHashes
+	}
+
+	if len(msg.AuthorizationList) > 0 {
+		args["authorizationList"] = msg.AuthorizationList
 	}
 
 	return args

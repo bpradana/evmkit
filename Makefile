@@ -1,0 +1,22 @@
+GO ?= go
+GOLANGCI_LINT ?= golangci-lint
+PACKAGES := ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/redis/... ./journal/sql/... ./nonce/redis/... ./signer/...
+
+.PHONY: check test lint vet gen-check
+
+check: vet test lint gen-check
+
+test:
+	$(GO) test -race -cover $(PACKAGES)
+
+lint:
+	$(GOLANGCI_LINT) run $(PACKAGES)
+
+vet:
+	$(GO) vet $(PACKAGES)
+	@set -eu; vettool=$$(mktemp); trap 'rm -f "$$vettool"' EXIT; \
+		$(GO) build -o "$$vettool" ./cmd/evmkit-vet; \
+		$(GO) vet -vettool="$$vettool" -multiline $(PACKAGES)
+
+gen-check:
+	$(GO) test ./cmd/evmkit -run 'Test(Generator|NativeGenerator)'

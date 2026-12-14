@@ -1,6 +1,6 @@
 //go:build cgo
 
-package journal_test
+package sqljournal_test
 
 import (
 	"database/sql"
@@ -9,13 +9,13 @@ import (
 
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/evmtest"
-	"github.com/bpradana/evmkit/journal"
+	"github.com/bpradana/evmkit/journal/sql"
 	"github.com/bpradana/evmkit/units"
 	"github.com/ethereum/go-ethereum/common"
 	_ "github.com/mattn/go-sqlite3"
 )
 
-func openSQLite(t *testing.T) (*sql.DB, *journal.SQLStore) {
+func openSQLite(t *testing.T) (*sql.DB, *sqljournal.SQLStore) {
 	t.Helper()
 
 	db, err := sql.Open("sqlite3", ":memory:")
@@ -28,7 +28,7 @@ func openSQLite(t *testing.T) (*sql.DB, *journal.SQLStore) {
 		_ = db.Close()
 	})
 
-	store := journal.SQL(db, journal.SQLite, 1337)
+	store := sqljournal.New(db, sqljournal.SQLite, 1337)
 	if err = store.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

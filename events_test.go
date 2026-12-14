@@ -279,3 +279,59 @@ func TestUnconfirmedWatchRetriesPageChangedDuringGetLogs(t *testing.T) {
 
 	t.Fatal("Watch did not deliver a canonical log")
 }
+
+func TestWatchEmitsRemovalAndReplacementLog(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	old := &types.Header{
+		Number:     big.NewInt(4),
+		Difficulty: big.NewInt(1),
+		Extra:      []byte{0x01},
+	}
+	replaced := &types.Header{
+		Number:     big.NewInt(4),
+		Difficulty: big.NewInt(1),
+		Extra:      []byte{0x02},
+	}
+	current := old
+
+	c := clientFor(t, func(_ context.Context, _ string, r wireRequest) (any, error) {
+		switch r.Method {
+		case "eth_blockNumber":
+			return "0x4", nil
+		case "eth_getBlockByNumber":
+			return current, nil
+		case "eth_getLogs":
+			return []types.Log{
+				{
+					BlockNumber: 4,
+					BlockHash:   current.Hash(),
+					Topics:      []common.Hash{},
+				},
+			}, nil
+		default:
+			return nil, errors.New("unexpected RPC method")
+		}
+	})
+
+	var logs []Log
+
+	for event, err := range c.Events(ctx, ethereum.FilterQuery{}).From(4).Unconfirmed().Watch() {
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		logs = append(logs, event)
+		if len(logs) == 3 {
+			break
+		}
+
+		current = replaced
+	}
+
+	if len(logs) != 3 || logs[0].BlockHash != old.Hash() || !logs[1].Removed || logs[1].BlockHash != old.Hash() ||
+		logs[2].Removed || logs[2].BlockHash != replaced.Hash() {
+		t.Fatalf("logs = %+v", logs)
+	}
+}

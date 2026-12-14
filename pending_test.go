@@ -73,6 +73,29 @@ func TestPendingFollowsReplacementAndCancellation(t *testing.T) {
 			if _, err = next.SpeedUp(ctx); !errors.Is(err, evmkit.ErrAlreadyMined) {
 				t.Fatalf("mined replacement error = %v", err)
 			}
+
+			chain.Mine(31)
+
+			resolved, err := first.Resolve(ctx)
+
+			want := evmkit.Executed
+			if cancelPayment {
+				want = evmkit.Cancelled
+			}
+
+			if err != nil || resolved != want {
+				t.Fatalf("finalized result = %v, %v; want %v", resolved, err, want)
+			}
+
+			loaded, err := wallet.Pending(ctx, "payout")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			recovered, err := loaded.Resolve(ctx)
+			if err != nil || recovered != want {
+				t.Fatalf("journaled result = %v, %v; want %v", recovered, err, want)
+			}
 		})
 	}
 }

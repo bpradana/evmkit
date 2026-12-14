@@ -66,6 +66,11 @@ func (r *ERC20Reader) BalanceOf(ctx context.Context, a common.Address) (*big.Int
 	return contract.Call[*big.Int](ctx, r.c, "balanceOf", a)
 }
 
+// AddBalanceOf queues an owner's raw balance in a Multicall batch.
+func (r *ERC20Reader) AddBalanceOf(batch *evmkit.Multi, owner common.Address) (evmkit.MultiValue[*big.Int], error) {
+	return contract.AddCall[*big.Int](batch, r.c, "balanceOf", owner)
+}
+
 // TotalSupply reads total minted units minus burned units.
 func (r *ERC20Reader) TotalSupply(ctx context.Context) (*big.Int, error) {
 	return contract.Call[*big.Int](ctx, r.c, "totalSupply")

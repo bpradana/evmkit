@@ -31,14 +31,7 @@ func Deploy(ctx context.Context, w *evmkit.Wallet, source, bytecode string, args
 		return nil, err
 	}
 
-	payload := make([]any, 1, len(opts)+1)
-
-	payload[0] = arguments
-	for _, opt := range opts {
-		payload = append(payload, opt)
-	}
-
-	pending := w.Deploy(ctx, raw, payload...)
+	pending := w.DeployCode(ctx, append(raw, arguments...), opts...)
 
 	return pending, pending.Err()
 }

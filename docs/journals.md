@@ -7,8 +7,8 @@ A journal stores signed transaction bytes before broadcast. It lets the wallet r
 | Store | Setup | Persistence |
 | --- | --- | --- |
 | Memory | The default | Entries last for the lifetime of one process |
-| SQL | `journal.SQL(db, dialect, chainID)`, then `Migrate(ctx)` | PostgreSQL, SQLite, or MySQL through an application-provided driver |
-| Redis | `journal.Redis(client, prefix, chainID)` | Redis 7.2 or newer with AOF enabled and local fsync confirmation |
+| SQL | `sqljournal.New(db, dialect, chainID)`, then `Migrate(ctx)` | PostgreSQL, SQLite, or MySQL through an application-provided driver |
+| Redis | `redisjournal.New(client, prefix, chainID)` | Redis 7.2 or newer with AOF enabled and local fsync confirmation |
 
 Use a dedicated chain scope per journal. The Redis prefix also provides application isolation. The default nonce allocator is local to one client. When more than one client or process sends for the same account, share a `NonceManager` and durable journal and coordinate recovery across workers.
 
@@ -16,10 +16,10 @@ Treat the journal as sensitive operational data. A party with the signed bytes c
 
 ## Configure a SQL journal
 
-Open a `*sql.DB` using your chosen driver and run `Migrate` during setup. Use the same chain preset for your RPC client and journal. Run `Migrate` when upgrading an existing store so it adds the sender and nonce index.
+Import `github.com/bpradana/evmkit/journal/sql` (package `sqljournal`). Open a `*sql.DB` using your chosen driver and run `Migrate` during setup. Use the same chain preset for your RPC client and journal. Run `Migrate` when upgrading an existing store so it adds the sender and nonce index.
 
 ```go
-store := journal.SQL(db, journal.PostgreSQL, chains.Base().ID)
+store := sqljournal.New(db, sqljournal.PostgreSQL, chains.Base().ID)
 
 if err := store.Migrate(ctx); err != nil {
 	return err
@@ -37,7 +37,7 @@ defer func() {
 }()
 ```
 
-The application owns the database handle. See the [SQLite integration test](../journal/sql_test.go) for a working setup.
+The application owns the database handle. See the [SQLite integration test](../journal/sql/sql_test.go) for a working setup.
 
 ## Commit a signed payment with application state
 
@@ -52,10 +52,12 @@ When both records live in the same database, use one SQL transaction.
 
 ## Configure a Redis journal
 
+Import `github.com/bpradana/evmkit/journal/redis` (package `redisjournal`) for the Redis journal. For cross-process nonce allocation, import `github.com/bpradana/evmkit/nonce/redis` (package `redisnonce`) and pass `redisnonce.New(redisClient, prefix, client)` to `WithNonceManager` when opening the client, using a separate read client for the nonce source.
+
 Start Redis with AOF enabled and configure it without key eviction. The adapter uses `WAITAOF` to confirm local persistence before a write succeeds. Ensure your deployment supports that command and the application has permission to use it. Upgrade all writers using the same prefix together. The first open-entry or nonce lookup for an existing sender builds that sender’s Redis indexes from the existing journal. This one-time operation scans the sender’s history.
 
 ```go
-store := journal.Redis(redisClient, "billing:production", chains.Base().ID)
+store := redisjournal.New(redisClient, "billing:production", chains.Base().ID)
 
 client, err := evmkit.Dial(ctx, rpcURL,
 	evmkit.WithChain(chains.Base()),

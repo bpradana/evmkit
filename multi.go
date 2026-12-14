@@ -23,6 +23,40 @@ type MultiResult struct {
 	Err  error
 }
 
+// MultiValue locates and decodes one typed result in a Multicall batch.
+type MultiValue[T any] struct {
+	index  int
+	decode func([]byte) (T, error)
+}
+
+// AddMulti adds an encoded call with a typed decoder to the batch.
+func AddMulti[T any](m *Multi, to common.Address, data []byte, decode func([]byte) (T, error)) MultiValue[T] {
+	result := MultiValue[T]{
+		index:  len(m.calls),
+		decode: decode,
+	}
+
+	m.Add(to, data)
+
+	return result
+}
+
+// Get extracts a typed value from the results of the corresponding Multi.Do.
+func (v MultiValue[T]) Get(results []MultiResult) (T, error) {
+	var zero T
+
+	if v.decode == nil || v.index >= len(results) {
+		return zero, errors.New("evmkit: typed call has no batch result")
+	}
+
+	result := results[v.index]
+	if result.Err != nil {
+		return zero, result.Err
+	}
+
+	return v.decode(result.Data)
+}
+
 // Multi starts an explicit batch at latest state.
 func (c *Client) Multi(ctx context.Context) *Multi {
 	return &Multi{

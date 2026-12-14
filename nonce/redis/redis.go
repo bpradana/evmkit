@@ -1,4 +1,5 @@
-package nonce
+// Package redisnonce provides an evmkit nonce manager backed by Redis.
+package redisnonce
 
 import (
 	"context"
@@ -7,20 +8,21 @@ import (
 	"time"
 
 	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/nonce"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/redis/go-redis/v9"
 )
 
 type redisManager struct {
 	client *redis.Client
-	source Source
+	source nonce.Source
 	prefix string
 }
 
-// Redis coordinates nonces between processes for the same chain and signing
+// New coordinates nonces between processes for the same chain and signing
 // account. Use a dedicated prefix per chain and a shared durable journal.
 // A crash between reservation and signing can require nonce reconciliation.
-func Redis(client *redis.Client, prefix string, source Source) evmkit.NonceManager {
+func New(client *redis.Client, prefix string, source nonce.Source) evmkit.NonceManager {
 	return &redisManager{
 		client,
 		source,

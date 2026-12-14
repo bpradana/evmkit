@@ -1,7 +1,9 @@
 package contract_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -183,4 +185,31 @@ func TestContractValidationAndWriteValue(t *testing.T) {
 	}
 
 	evmtest.AssertBalance(t, chain, bob.Address(), units.Ether("10001"))
+}
+
+func ExampleCall() {
+	ctx := context.Background()
+	rpc := new(evmtest.FakeRPC)
+	rpc.On("eth_chainId").Return("0x1")
+	rpc.On("eth_call").Return("0x0000000000000000000000000000000000000000000000000000000000000009")
+
+	client, err := evmkit.Dial(ctx, "https://rpc.example", evmkit.WithTransport(rpc))
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	counter := contract.MustFromABI(client, common.HexToAddress("0x1234"),
+		`["function count() view returns (uint256)"]`,
+	)
+
+	count, err := contract.Call[*big.Int](ctx, counter, "count")
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(count)
+	// Output: 9
 }

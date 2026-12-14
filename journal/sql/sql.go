@@ -1,5 +1,5 @@
-// Package journal provides durable storage for evmkit signed transactions.
-package journal
+// Package sqljournal provides SQL storage for evmkit signed transactions.
+package sqljournal
 
 import (
 	"context"
@@ -37,9 +37,9 @@ type SQLStore struct {
 
 var _ evmkit.Journal = (*SQLStore)(nil)
 
-// SQL configures a journal. Install the chosen database driver in the application
+// New configures a journal. Install the chosen database driver in the application
 // and call Migrate before opening a wallet.
-func SQL(db *sql.DB, dialect Dialect, chainID uint64) *SQLStore {
+func New(db *sql.DB, dialect Dialect, chainID uint64) *SQLStore {
 	return &SQLStore{
 		db,
 		dialect,

@@ -1,6 +1,6 @@
 # Runnable examples
 
-Use Go 1.26 or newer. The read examples run directly from their published package paths and use `EVM_RPC` for read-only requests. The test examples use an in-process chain.
+Use Go 1.25 or newer. The read examples run directly from their published package paths and use `EVM_RPC` for read-only requests. The test examples use an in-process chain.
 
 | Example | Files | Demonstrates |
 | --- | --- | --- |

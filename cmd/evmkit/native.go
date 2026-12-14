@@ -17,6 +17,7 @@ import (
 
 	"github.com/bpradana/evmkit/contract"
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
 )
 
 //go:embed templates/*.go.tmpl
@@ -37,6 +38,7 @@ type bindingMethod struct {
 	Name         string
 	ABIName      string
 	Signature    string
+	Comment      string
 	Params       []bindingField
 	ReadOnly     bool
 	Payable      bool
@@ -49,6 +51,9 @@ type bindingDeclaration struct {
 	ABIName   string
 	Signature string
 	Fields    []bindingField
+	Indexed   []bindingField
+	Events    string
+	Filtered  string
 }
 
 type bindingDeployment struct {
@@ -66,12 +71,19 @@ type bindingTypes struct {
 }
 
 func nativeBinding(pkg, source, bytecode string) (string, error) {
+	return nativeBindingWithDocs(pkg, source, bytecode, nil)
+}
+
+func nativeBindingWithDocs(pkg, source, bytecode string, docs map[string]string) (string, error) {
 	spec, err := contract.ParseABI(strings.NewReader(source))
 	if err != nil {
 		return "", err
 	}
 
 	data := describeBinding(pkg, source, bytecode, spec)
+	for i := range data.Methods {
+		data.Methods[i].Comment = docs[data.Methods[i].Signature]
+	}
 
 	tmpl, err := template.ParseFS(bindingTemplates, "templates/bindings.go.tmpl", "templates/members.go.tmpl")
 	if err != nil {
@@ -103,14 +115,41 @@ func describeBinding(pkg, source, bytecode string, spec abi.ABI) bindingData {
 
 	usedEvents := make(map[string]bool)
 
+	usedMembers := map[string]bool{"Address": true, "WithWallet": true}
+	for _, method := range data.Methods {
+		usedMembers[method.Name] = true
+	}
+
 	for _, name := range slices.Sorted(maps.Keys(spec.Events)) {
 		event := spec.Events[name]
-		data.Events = append(data.Events, bindingDeclaration{
-			Name:      unique(exported(name, "Event"), usedEvents),
+		fields := types.fields(event.Inputs)
+
+		var indexed []bindingField
+
+		for i, arg := range event.Inputs {
+			if arg.Indexed {
+				indexed = append(indexed, bindingField{
+					Name: "topic" + fields[i].Name,
+					Type: fields[i].Type,
+				})
+			}
+		}
+
+		eventName := unique(exported(name, "Event"), usedEvents)
+
+		declaration := bindingDeclaration{
+			Name:      eventName,
 			ABIName:   event.Name,
 			Signature: event.Sig,
-			Fields:    types.fields(event.Inputs),
-		})
+			Fields:    fields,
+			Indexed:   indexed,
+			Events:    unique(eventName+"Events", usedMembers),
+		}
+		if len(indexed) > 0 {
+			declaration.Filtered = unique(eventName+"FilteredEvents", usedMembers)
+		}
+
+		data.Events = append(data.Events, declaration)
 	}
 
 	usedErrors := make(map[string]bool)
@@ -253,6 +292,10 @@ func (types *bindingTypes) valueType(t abi.Type, indexed bool) string {
 }
 
 func (types *bindingTypes) goType(t reflect.Type) string {
+	if t == reflect.TypeFor[common.Address]() {
+		return "common.Address"
+	}
+
 	if t == reflect.TypeFor[big.Int]() {
 		types.usesBigInt = true
 

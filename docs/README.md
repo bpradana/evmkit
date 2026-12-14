@@ -20,3 +20,5 @@ Start with [one read request](getting-started.md) or run one of the [examples](e
 | [Implementation status](status.md) | Known limits and release gates |
 
 The generated [Go API reference](https://pkg.go.dev/github.com/bpradana/evmkit) contains exported types, signatures, and package comments.
+
+- [Advanced transactions and local testing](advanced.md) covers state overrides, Anvil forks, typed transactions, user operations, and OpenTelemetry.

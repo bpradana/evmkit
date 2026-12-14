@@ -25,3 +25,21 @@ tx, err := binding.Deposit(opts, amount)
 ```
 
 `TransactOpts` adapts the signer. For wallet-controlled nonce allocation and preflight checks, encode the call and send it through `Wallet.Send`. A direct `Eth()` connection in live mode bypasses evmkit middleware and routing.
+
+## Optional modules
+
+The CLI, signer helpers, and persistence adapters publish independently of the core module. Install the desired module at a compatible release tag. The CLI and signer keep their import paths. Redis and SQL constructors use the following packages.
+
+| Previous API | Package | Constructor |
+| --- | --- | --- |
+| `journal.Redis` | `github.com/bpradana/evmkit/journal/redis` | `redisjournal.New` |
+| `nonce.Redis` | `github.com/bpradana/evmkit/nonce/redis` | `redisnonce.New` |
+| `journal.SQL` | `github.com/bpradana/evmkit/journal/sql` | `sqljournal.New` |
+
+Existing stores retain the same data format.
+
+`Client.Nonce` and `Client.Code` now accept `...BlockRef`. Calls without a selector still read pending nonce and latest code. Update any interfaces that declare either method to include the variadic argument.
+
+Use `Wallet.DeployCode` when you already have initialization code. `Wallet.Deploy` remains available for existing callers. Use `c.Method(...).Send(...)` or the existing `contract.Write` when submitting an ABI-backed method.
+
+Regenerate existing native bindings to get `common.Address` for ABI addresses, including `[]common.Address` for address arrays. Update handwritten interfaces that used the former array types.

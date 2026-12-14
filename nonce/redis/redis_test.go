@@ -1,6 +1,7 @@
-package nonce
+package redisnonce
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -8,8 +9,16 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+type nonceSource struct {
+	value uint64
+}
+
+func (s *nonceSource) PendingNonceAt(ctx context.Context, _ common.Address) (uint64, error) {
+	return s.value, ctx.Err()
+}
+
 func TestRedisBoundedIntegerNonce(t *testing.T) {
-	m := Redis(nil, "evmkit-test", &nonceSource{
+	m := New(nil, "evmkit-test", &nonceSource{
 		value: 9007199254740991,
 	})
 	if _, err := m.Next(t.Context(), common.Address{}); err == nil {
@@ -40,8 +49,8 @@ func TestRedisCoordinatesAllocationsAcrossManagers(t *testing.T) {
 		value: 10,
 	}
 	address := common.HexToAddress("0xa")
-	first := Redis(rdb, prefix, source)
-	second := Redis(rdb, prefix, source)
+	first := New(rdb, prefix, source)
+	second := New(rdb, prefix, source)
 
 	keys := first.(*redisManager).keys(address)
 	if err = rdb.Del(t.Context(), keys...).Err(); err != nil {

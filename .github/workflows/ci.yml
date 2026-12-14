@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        go: ['1.26.x', '1.27.x']
+        go: ['1.25.x', '1.27.x']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -29,16 +29,12 @@ jobs:
           done < <(git ls-files -z -- '*.go')
       - run: go mod verify
       - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - name: Check multiline structs and blocks
-        run: |
-          go build -o "${RUNNER_TEMP}/evmkit-vet" ./cmd/evmkit-vet
-          go vet -vettool="${RUNNER_TEMP}/evmkit-vet" -multiline ./...
+      - run: make vet gen-check
       - name: Build README quick start
         run: |
           awk '/^```go$/{copy=1;next} copy && /^```$/{exit} copy{print}' README.md > "${RUNNER_TEMP}/quickstart.go"
           go build -o "${RUNNER_TEMP}/quickstart" "${RUNNER_TEMP}/quickstart.go"
-      - run: go test -race -cover ./...
+      - run: make test
 
   lint:
     runs-on: ubuntu-latest
@@ -50,6 +46,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
+          args: ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/redis/... ./journal/sql/... ./nonce/redis/... ./signer/...
 
   redis:
     runs-on: ubuntu-latest
@@ -70,6 +67,6 @@ jobs:
           docker logs evmkit-redis
           exit 1
       - name: Test durable Redis adapters
-        run: go test -race -count=1 ./journal ./nonce
+        run: go test -race -count=1 ./journal/redis/... ./nonce/redis/...
         env:
           EVM_TEST_REDIS: redis://127.0.0.1:6379/0

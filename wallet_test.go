@@ -2,8 +2,11 @@ package evmkit_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"sync"
 	"testing"
 	"time"
@@ -172,5 +175,136 @@ func TestDroppedBroadcastIsReplayed(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+}
+
+func ExampleWallet_Send() {
+	ctx := context.Background()
+
+	chain, err := evmtest.Open(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		_ = chain.Close()
+	}()
+
+	alice, bob := chain.Account("alice"), chain.Account("bob")
+	wallet := chain.Client().WithSigner(alice)
+
+	pending := wallet.Send(ctx, evmkit.Tx{
+		To:    bob.Address(),
+		Value: units.Ether("1"),
+	}, evmkit.Key("invoice-42"))
+	if err = pending.Err(); err != nil {
+		panic(err)
+	}
+
+	chain.Mine(1)
+
+	receipt, err := pending.Wait(ctx)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(receipt.Status)
+	// Output: 1
+}
+
+func TestWalletDeploymentAndSimulationValidation(t *testing.T) {
+	chain := evmtest.New(t)
+	client := chain.Client()
+	alice, bob := chain.Account("alice"), chain.Account("bob")
+	wallet := client.WithSigner(alice)
+	ctx := t.Context()
+
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want error
+	}{
+		{
+			name: "missing recipient",
+			call: func() error {
+				return wallet.Send(ctx, evmkit.Tx{}).Err()
+			},
+			want: evmkit.ErrMissingRecipient,
+		},
+		{
+			name: "negative transfer",
+			call: func() error {
+				return wallet.Send(ctx, evmkit.Tx{
+					To:    bob.Address(),
+					Value: big.NewInt(-1),
+				}).Err()
+			},
+		},
+		{
+			name: "empty deployment",
+			call: func() error {
+				return wallet.DeployCode(ctx, nil).Err()
+			},
+		},
+		{
+			name: "wrong legacy constructor type",
+			call: func() error {
+				return wallet.Deploy(ctx, []byte{0x00}, 1).Err()
+			},
+		},
+		{
+			name: "broadcast within SQL transaction",
+			call: func() error {
+				return wallet.Send(ctx, evmkit.Tx{
+					To: bob.Address(),
+				}, evmkit.InTx(new(sql.Tx))).Err()
+			},
+		},
+		{
+			name: "nonce overflow",
+			call: func() error {
+				return wallet.Send(ctx, evmkit.Tx{
+					To: bob.Address(),
+				}, evmkit.Nonce(math.MaxUint64)).Err()
+			},
+		},
+		{
+			name: "wallet without signer",
+			call: func() error {
+				return client.WithSigner(nil).Send(ctx, evmkit.Tx{
+					To: bob.Address(),
+				}).Err()
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call()
+			if err == nil || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	tx := evmkit.Tx{
+		To:    bob.Address(),
+		Value: units.Ether("1"),
+	}
+
+	cost, err := wallet.EstimateCost(ctx, tx)
+	if err != nil || cost.Gas != 25200 || cost.Total.Sign() <= 0 {
+		t.Fatalf("estimate = %+v, %v", cost, err)
+	}
+
+	simulation, err := wallet.Simulate(ctx, tx)
+	if err != nil || simulation.GasUsed != 21000 {
+		t.Fatalf("simulation = %+v, %v", simulation, err)
+	}
+
+	noFunds := evmkit.Tx{
+		To:    bob.Address(),
+		Value: units.Ether("100000"),
+		Gas:   21000,
+	}
+	if err := wallet.Send(ctx, noFunds, evmkit.NoSimulate(), evmkit.NoEstimate()).Err(); !errors.Is(err, evmkit.ErrInsufficientFunds) {
+		t.Fatalf("insufficient funds = %v", err)
 	}
 }

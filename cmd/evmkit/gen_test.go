@@ -155,3 +155,52 @@ func TestArtifactRecognizesABIAndBytecodeEncodings(t *testing.T) {
 		t.Fatal("accepted an artifact without an ABI")
 	}
 }
+
+func TestGenerateDirectoryCarriesNatSpecAndIndexedFilters(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "out")
+	dest := filepath.Join(root, "bindings")
+
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const artifactJSON = `{
+		"abi":[
+			{"type":"function","name":"count","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+			{"type":"event","name":"Moved","inputs":[{"name":"from","type":"address","indexed":true}]}
+		],
+		"metadata":{"output":{"userdoc":{"methods":{"count()":{"notice":"Returns the current count."}}}}}
+	}`
+	for _, name := range []string{"Counter", "Second"} {
+		if err := os.WriteFile(filepath.Join(source, name+".json"), []byte(artifactJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(source, "build-info.json"), []byte(`{"input":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"gen", "--dir", source, "--out", dest}
+	if err := run(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, pkg := range []string{"counter", "second"} {
+		data, err := os.ReadFile(filepath.Join(dest, pkg, "bindings.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, fragment := range []string{"// Returns the current count.", "MovedFilteredEvents(ctx context.Context, topicFrom []common.Address)"} {
+			if !strings.Contains(string(data), fragment) {
+				t.Errorf("%s missing %q", pkg, fragment)
+			}
+		}
+	}
+
+	if err := run(t.Context(), append(args, "--check")); err != nil {
+		t.Fatal(err)
+	}
+}

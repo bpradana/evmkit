@@ -9,6 +9,7 @@ import (
 	"go/format"
 	"go/token"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -32,6 +33,7 @@ type bindingOutput struct {
 
 type genOptions struct {
 	input string
+	dir   string
 	pkg   string
 	name  string
 	out   string
@@ -53,6 +55,7 @@ func newGenCommand() *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.input, "abi", "", "ABI JSON, Foundry/Hardhat artifact, or Solidity source")
+	flags.StringVar(&opts.dir, "dir", "", "Generate one package per artifact found in a directory")
 	flags.StringVar(&opts.pkg, "pkg", "", "Generated Go package")
 	flags.StringVar(&opts.name, "type", "", "Go binding type name for --geth")
 	flags.StringVar(&opts.out, "out", "", "Output directory (defaults to the working directory)")
@@ -64,6 +67,10 @@ func newGenCommand() *cobra.Command {
 }
 
 func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
+	if opts.dir != "" {
+		return generateDirectory(ctx, stderr, opts)
+	}
+
 	if opts.input == "" || !token.IsIdentifier(opts.pkg) {
 		return errors.New("gen requires --abi and a valid --pkg")
 	}
@@ -104,7 +111,7 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 		if opts.geth {
 			result, err = abigen.Bind([]string{opts.name}, []string{spec}, []string{bin}, nil, opts.pkg, nil, nil)
 		} else {
-			result, err = nativeBinding(opts.pkg, spec, bin)
+			result, err = nativeBindingWithDocs(opts.pkg, spec, bin, artifactDocs(src))
 		}
 
 		if err != nil {
@@ -185,6 +192,131 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 			}
 		}
 	}
+}
+
+func generateDirectory(ctx context.Context, stderr io.Writer, opts genOptions) error {
+	if opts.input != "" || opts.pkg != "" || opts.name != "" || opts.watch {
+		return errors.New("gen: --dir derives names and cannot be combined with --abi, --pkg, --type, or --watch")
+	}
+
+	var inputs []genOptions
+
+	used := make(map[string]string)
+
+	err := filepath.WalkDir(opts.dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		if entry.IsDir() || !entry.Type().IsRegular() || filepath.Ext(path) != ".json" {
+			return nil
+		}
+
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+
+		var artifact struct {
+			ABI json.RawMessage
+		}
+		if json.Unmarshal(src, &artifact) != nil || !bytes.HasPrefix(bytes.TrimSpace(artifact.ABI), []byte("[")) {
+			return nil
+		}
+
+		stem := strings.TrimSuffix(entry.Name(), ".json")
+
+		pkg := strings.ToLower(strings.ReplaceAll(stem, "-", "_"))
+		if !token.IsIdentifier(pkg) || pkg == "_" {
+			return fmt.Errorf("gen: cannot derive a package name from %s", path)
+		}
+
+		if prev := used[pkg]; prev != "" {
+			return fmt.Errorf("gen: artifacts %s and %s both generate package %s", prev, path, pkg)
+		}
+
+		used[pkg] = path
+		input := opts
+		input.dir = ""
+		input.input = path
+		input.pkg = pkg
+		input.out = filepath.Join(opts.out, pkg)
+		inputs = append(inputs, input)
+
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	if len(inputs) == 0 {
+		return fmt.Errorf("gen: no ABI artifacts found in %s", opts.dir)
+	}
+
+	for _, input := range inputs {
+		if err := generate(ctx, stderr, input); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func artifactDocs(src []byte) map[string]string {
+	type methodDoc struct {
+		Notice  string
+		Details string
+	}
+
+	type docs struct {
+		Userdoc struct {
+			Methods map[string]methodDoc
+		}
+		Devdoc struct {
+			Methods map[string]methodDoc
+		}
+	}
+
+	var artifact struct {
+		docs
+		Metadata json.RawMessage
+	}
+	if json.Unmarshal(src, &artifact) != nil {
+		return nil
+	}
+
+	var metadata struct {
+		Output docs
+	}
+
+	raw := artifact.Metadata
+
+	var encoded string
+	if json.Unmarshal(raw, &encoded) == nil && encoded != "" {
+		raw = json.RawMessage(encoded)
+	}
+
+	_ = json.Unmarshal(raw, &metadata)
+
+	result := make(map[string]string)
+
+	for _, source := range []docs{metadata.Output, artifact.docs} {
+		for sig, doc := range source.Devdoc.Methods {
+			result[sig] = strings.Join(strings.Fields(doc.Details), " ")
+		}
+
+		for sig, doc := range source.Userdoc.Methods {
+			if comment := strings.Join(strings.Fields(doc.Notice), " "); comment != "" {
+				result[sig] = comment
+			}
+		}
+	}
+
+	return result
 }
 
 func bindingTests(opts genOptions, source string) ([]byte, error) {

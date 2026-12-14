@@ -1,7 +1,10 @@
-package journal
+// Package redisjournal provides an AOF-backed evmkit journal.
+package redisjournal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -22,9 +25,9 @@ type RedisStore struct {
 
 var _ evmkit.Journal = (*RedisStore)(nil)
 
-// Redis creates a journal using a dedicated prefix and chain ID. Configure
+// New creates a journal using a dedicated prefix and chain ID. Configure
 // Redis persistence and backups for the required recovery guarantees.
-func Redis(client *redis.Client, prefix string, chainID uint64) *RedisStore {
+func New(client *redis.Client, prefix string, chainID uint64) *RedisStore {
 	if prefix == "" {
 		prefix = "evmkit"
 	}
@@ -225,4 +228,9 @@ func (s *RedisStore) entries(ctx context.Context, key, index string) ([]evmkit.E
 	}
 
 	return entries, nil
+}
+
+func keyHash(key string) string {
+	hash := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(hash[:])
 }

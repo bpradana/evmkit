@@ -34,15 +34,37 @@ type Chain struct {
 	accounts  map[string]Account
 	mu        sync.Mutex
 	faults    []Fault
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // New starts a chain and registers cleanup. Its keys are public test fixtures.
 func New(t testing.TB, opts ...evmkit.Option) *Chain {
 	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	ch, err := Open(ctx, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ch.t = t
+	t.Cleanup(func() {
+		_ = ch.Close()
+	})
+
+	return ch
+}
+
+// Open starts a chain for callers outside a Go test. Call Close to stop it.
+// The deterministic fixture accounts are for local testing.
+func Open(ctx context.Context, opts ...evmkit.Option) (*Chain, error) {
 	ch := &Chain{
-		t:        t,
 		accounts: make(map[string]Account),
 	}
+
 	alloc := make(types.GenesisAlloc)
 
 	for _, name := range []string{"alice", "bob", "carol", "treasury"} {
@@ -61,32 +83,38 @@ func New(t testing.TB, opts ...evmkit.Option) *Chain {
 
 	ch.backend = simulated.NewBackend(alloc)
 
-	t.Cleanup(func() {
-		_ = ch.backend.Close()
-	})
-	t.Cleanup(func() {
-		if ch.client != nil {
-			_ = ch.client.Close()
-		}
-	})
-
 	ch.transport = &chainTransport{
 		ch: ch,
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 
 	defaults := []evmkit.Option{evmkit.WithChain(chains.Custom(1337, "Simulated", "ETH", ch.URL())), evmkit.WithRetry(0, nil), evmkit.WithTransport(ch.transport)}
 
 	client, err := evmkit.New(ctx, append(defaults, opts...)...)
 	if err != nil {
-		t.Fatal(err)
+		return nil, errors.Join(err, ch.backend.Close())
 	}
 
 	ch.client = client
 
-	return ch
+	return ch, nil
+}
+
+// Close stops the client and simulated backend.
+func (c *Chain) Close() error {
+	c.closeOnce.Do(func() {
+		c.closeErr = errors.Join(c.client.Close(), c.backend.Close())
+	})
+
+	return c.closeErr
+}
+
+func (c *Chain) fail(err error) {
+	if c.t != nil {
+		c.t.Helper()
+		c.t.Fatal(err)
+	}
+
+	panic(err)
 }
 
 func fixture(name string) Account {
@@ -119,7 +147,6 @@ func (c *Chain) Transport() evmkit.Transport {
 
 // Account returns a funded test account, funding new names from the treasury.
 func (c *Chain) Account(name string) Account {
-	c.t.Helper()
 	c.mu.Lock()
 	account, ok := c.accounts[name]
 	treasury := c.accounts["treasury"]
@@ -139,13 +166,13 @@ func (c *Chain) Account(name string) Account {
 		Value: units.Ether("10000"),
 	}, evmkit.Key("evmtest-fund-"+name))
 	if err := p.Err(); err != nil {
-		c.t.Fatal(err)
+		c.fail(err)
 	}
 
 	c.Mine(1)
 
 	if _, err := p.Wait(ctx); err != nil {
-		c.t.Fatal(err)
+		c.fail(err)
 	}
 
 	c.mu.Lock()
@@ -164,20 +191,16 @@ func (c *Chain) Mine(n int) {
 
 // Warp advances chain time and seals a new block.
 func (c *Chain) Warp(d time.Duration) {
-	c.t.Helper()
-
 	if err := c.backend.AdjustTime(d); err != nil {
-		c.t.Fatal(err)
+		c.fail(err)
 	}
 }
 
 // Snapshot returns the current block hash for subsequent ForkFrom calls.
 func (c *Chain) Snapshot() common.Hash {
-	c.t.Helper()
-
 	header, err := c.backend.Client().HeaderByNumber(context.Background(), nil)
 	if err != nil {
-		c.t.Fatal(err)
+		c.fail(err)
 	}
 
 	return header.Hash()
@@ -185,10 +208,8 @@ func (c *Chain) Snapshot() common.Hash {
 
 // ForkFrom makes subsequent blocks extend the specified parent.
 func (c *Chain) ForkFrom(parent common.Hash) {
-	c.t.Helper()
-
 	if err := c.backend.Fork(parent); err != nil {
-		c.t.Fatal(err)
+		c.fail(err)
 	}
 }
 

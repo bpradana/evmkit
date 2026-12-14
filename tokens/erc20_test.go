@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/chains"
 	"github.com/bpradana/evmkit/evmtest"
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -55,5 +56,45 @@ func TestERC20AmountsAndAllowanceSkip(t *testing.T) {
 
 	if Unlimited().BitLen() != 256 {
 		t.Fatal("Unlimited returned shared mutable state")
+	}
+}
+
+func TestAddBalanceOfReturnsTypedResult(t *testing.T) {
+	rpc := new(evmtest.FakeRPC)
+	rpc.On("eth_chainId").Return("0x539")
+	rpc.On("eth_call").Return(common.BigToHash(big.NewInt(42)).Hex())
+
+	client, err := evmkit.Dial(t.Context(), "https://rpc.example",
+		evmkit.WithTransport(rpc),
+		evmkit.WithChain(chains.Custom(1337, "Local", "ETH")),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = client.Close()
+	})
+
+	token := ERC20(client, common.HexToAddress("0x1234"))
+	batch := client.Multi(t.Context())
+
+	value, err := token.AddBalanceOf(batch, common.HexToAddress("0x456"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := value.Get(nil); err == nil {
+		t.Fatal("accepted a missing batch result")
+	}
+
+	results, err := batch.Do()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	balance, err := value.Get(results)
+	if err != nil || balance.Int64() != 42 {
+		t.Fatalf("balance = %v, %v", balance, err)
 	}
 }

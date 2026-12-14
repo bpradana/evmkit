@@ -1,6 +1,8 @@
 package evmtest
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -50,4 +52,26 @@ func TestDeterministicAccountsOnIndependentChains(t *testing.T) {
 	if err != nil || an != 2 || bn != 0 {
 		t.Fatalf("heights = %d, %d, %v", an, bn, err)
 	}
+}
+
+func ExampleOpen() {
+	ctx := context.Background()
+
+	chain, err := Open(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		_ = chain.Close()
+	}()
+
+	alice := chain.Account("alice")
+
+	balance, err := chain.Client().Balance(ctx, alice.Address())
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(units.FormatEther(balance))
+	// Output: 10000
 }

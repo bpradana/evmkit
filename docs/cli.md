@@ -2,7 +2,7 @@
 
 ## Install
 
-With Go 1.26 or newer, install the executable from any directory.
+With Go 1.25 or newer, install the executable from any directory.
 
 ```sh
 go install github.com/bpradana/evmkit/cmd/evmkit@latest
@@ -67,3 +67,33 @@ evmkit journal repair \
 ```
 
 `repair` can broadcast stored transactions and submit self-transfers to fill nonce gaps. The selected key must match the account you intend to repair. For SQL journals, call `Wallet.Repair(ctx)` with your application’s configured store. [Journal recovery](journals.md#recover-after-an-interruption)
+
+
+## Inspect state and encode calldata
+
+```sh
+evmkit balance --block latest "$ADDRESS"
+evmkit call --abi ./out/Vault.sol/Vault.json "$VAULT" totalAssets
+evmkit selector 'transfer(address,uint256)'
+evmkit abi encode --abi ./ERC20.json transfer "$RECIPIENT" 100
+evmkit abi decode --abi ./ERC20.json transfer "$RETURN_DATA"
+evmkit abi revert --abi ./ERC20.json "$REVERT_DATA"
+```
+
+Set `EVM_RPC` or pass `--rpc` for network reads. Balances are printed in wei. Pass decimal or hexadecimal integers, hexadecimal byte strings, and JSON arrays for array and tuple arguments. Use canonical Solidity types in selector signatures.
+
+## Generate a directory of artifacts
+
+```sh
+evmkit gen --dir ./out --out ./bindings
+```
+
+Directory generation searches for JSON artifacts with ABI arrays and derives one package name per artifact. Use unique artifact basenames. Add `--check` to verify committed generated files.
+
+For reproducible generation, place this directive in the package that owns the bindings and pin the CLI module version your project uses.
+
+```go
+//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.2.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
+```
+
+Native bindings include method NatSpec notices when the artifact provides them. Events with indexed fields also have a typed `FilteredEvents` method. Pass a slice of accepted values for each field, or nil for a wildcard.

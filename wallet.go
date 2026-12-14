@@ -184,6 +184,9 @@ func (w *Wallet) Send(ctx context.Context, tx Tx, opts ...TxOption) *Pending {
 }
 
 // Deploy submits bytecode with optional pre-encoded ABI constructor arguments.
+//
+// Deprecated: use DeployCode to pass initialization code and transaction options
+// separately, or contract.Deploy to encode ABI constructor arguments.
 func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pending {
 	if w.c.cfg.Mode == "read_only" {
 		return &Pending{
@@ -201,11 +204,14 @@ func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pend
 
 	data := append([]byte(nil), bytecode...)
 
+	var opts []TxOption
+
 	for _, arg := range args {
 		switch value := arg.(type) {
 		case []byte:
 			data = append(data, value...)
 		case TxOption:
+			opts = append(opts, value)
 		default:
 			return &Pending{
 				w:   w,
@@ -214,16 +220,28 @@ func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pend
 		}
 	}
 
-	var opts []TxOption
+	return w.DeployCode(ctx, data, opts...)
+}
 
-	for _, arg := range args {
-		if o, ok := arg.(TxOption); ok {
-			opts = append(opts, o)
+// DeployCode submits contract initialization code, including any ABI-encoded
+// constructor arguments already appended by the caller.
+func (w *Wallet) DeployCode(ctx context.Context, initCode []byte, opts ...TxOption) *Pending {
+	if w.c.cfg.Mode == "read_only" {
+		return &Pending{
+			w:   w,
+			err: ErrReadOnly,
+		}
+	}
+
+	if len(initCode) == 0 {
+		return &Pending{
+			w:   w,
+			err: errors.New("evmkit: contract bytecode is empty"),
 		}
 	}
 
 	return w.submit(ctx, Tx{
-		Data: data,
+		Data: append([]byte(nil), initCode...),
 	}, true, true, options(opts))
 }
 

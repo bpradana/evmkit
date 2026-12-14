@@ -186,3 +186,12 @@ Chain presets can supply a Multicall3 address. A chain without one uses parallel
 ## Generate bindings
 
 Generate once per ABI for typed method names, argument types, and contract-specific errors. Keep the ABI artifact alongside the Go package and use `gen -check` in CI. [Generator commands](cli.md#generate-bindings)
+
+
+## Build calls and sign permits
+
+For an ABI-backed write, use `c.Method("transfer", recipient, amount).Send(ctx, wallet, evmkit.Key(paymentID))`. Use `SendValue(ctx, wallet, value, opts...)` for payable methods. For contract creation from pre-encoded initialization code, use `wallet.DeployCode(ctx, initCode, opts...)`. The ABI-aware `contract.Deploy` encodes constructor arguments.
+
+To batch a typed token read, queue `balance, err := token.AddBalanceOf(batch, owner)`, run `results, err := batch.Do()`, and decode with `balance.Get(results)`. Use `contract.AddCall[T]` for another ABI read.
+
+Use `token.WithWallet(ownerWallet).SignPermit(ctx, owner, spender, amount, deadline)` for EIP-2612. It reads the token's nonce and domain separator and returns Solidity-compatible `V`, `R`, and `S`. For Permit2 AllowanceTransfer, bind with `tokens.Permit2(ownerWallet, permit2Address)` and call `SignPermit` with the token, spender, amount, expiration, and deadline. Pass the signed payload to a relayer or submit it with `Permit`. The token's allowance to the Permit2 contract is a separate ERC-20 approval.
