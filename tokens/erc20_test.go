@@ -36,7 +36,7 @@ func TestERC20AmountsAndAllowanceSkip(t *testing.T) {
 	}
 
 	w := token.WithWallet(c.WithSigner(nil))
-	if r, err := w.EnsureAllowance(t.Context(), common.HexToAddress("0x2"), big.NewInt(100)).Wait(t.Context()); r != nil || err != nil {
+	if r, err := w.EnsureAllowance(t.Context(), common.HexToAddress("0x2"), big.NewInt(100)).Wait(t.Context()); err != nil || r == nil || r.Receipt == nil || !r.NoOp || r.BlockNumber != nil {
 		t.Fatalf("allowance no-op = %v, %v", r, err)
 	}
 

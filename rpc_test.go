@@ -155,9 +155,11 @@ func TestRPCQuorumRequiresAgreement(t *testing.T) {
 				}
 			}, WithRPC(a, b, cURL), Quorum(2))
 
-			height, err := c.BlockNumber(t.Context())
-			if agrees && (err != nil || height != 1) {
-				t.Fatalf("head = %d, %v", height, err)
+			var result string
+
+			err := c.RPC().CallContext(t.Context(), &result, "eth_getBalance", "0x1", "0x2")
+			if agrees && (err != nil || result != "0x1") {
+				t.Fatalf("balance = %s, %v", result, err)
 			}
 
 			if !agrees && !errors.Is(err, ErrUnavailable) {
@@ -265,5 +267,78 @@ func TestRPCTimeoutAndMiddlewareOrder(t *testing.T) {
 
 	if len(events) != 2 || events[0] != "outer" || events[1] != "endpoint" {
 		t.Fatalf("middleware = %v", events)
+	}
+}
+
+func TestRPCQuorumBlockNumberAcceptsLaggingProviders(t *testing.T) {
+	const (
+		a = "http://a.invalid"
+		b = "http://b.invalid"
+		d = "http://d.invalid"
+	)
+
+	for _, unavailable := range []bool{false, true} {
+		c := clientFor(t, func(_ context.Context, url string, _ wireRequest) (any, error) {
+			switch url {
+			case a:
+				return "0xa", nil
+			case b:
+				if !unavailable {
+					return "0xc", nil
+				}
+
+				return "invalid height", nil
+			default:
+				if !unavailable {
+					return "0xe", nil
+				}
+
+				return nil, ErrUnavailable
+			}
+		}, WithRPC(a, b, d), Quorum(2))
+
+		head, err := c.BlockNumber(t.Context())
+		if !unavailable && (err != nil || head != 12) {
+			t.Fatalf("head = %d, %v", head, err)
+		}
+
+		if unavailable && !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("insufficient valid heads = %d, %v", head, err)
+		}
+	}
+}
+
+func TestEndpointLimitHonorsContextWhileQueued(t *testing.T) {
+	ep := &endpoint{
+		gate: make(chan struct{}, 1),
+	}
+	ep.gate <- struct{}{}
+
+	done := make(chan error, 1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+
+	go func() {
+		done <- ep.limit(ctx, 1)
+	}()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("queued limit error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queued limit did not observe cancellation")
+	}
+
+	<-ep.gate
+
+	if err := ep.limit(ctx, 1); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("canceled limit error = %v", err)
+	}
+
+	if err := ep.limit(t.Context(), 1); err != nil {
+		t.Fatal(err)
 	}
 }

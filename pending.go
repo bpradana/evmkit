@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"time"
 
 	ethereum "github.com/ethereum/go-ethereum"
@@ -58,10 +59,12 @@ func (p *Pending) Err() error {
 	return p.err
 }
 
-// Receipt embeds the go-ethereum receipt and marks synthetic dry-run results.
+// Receipt embeds the go-ethereum receipt and identifies synthetic results.
 type Receipt struct {
 	*types.Receipt
 	DryRun bool
+	// NoOp indicates no transaction was required. Block and transaction fields are unset.
+	NoOp bool
 }
 
 type waitOptions struct {
@@ -107,7 +110,16 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 	}
 
 	if p.tx == nil {
-		return nil, Entry{}, p.err
+		if p.err != nil {
+			return nil, Entry{}, p.err
+		}
+
+		return &Receipt{
+			Receipt: &types.Receipt{
+				Status: types.ReceiptStatusSuccessful,
+			},
+			NoOp: true,
+		}, Entry{}, nil
 	}
 
 	if p.dry {
@@ -155,12 +167,17 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 		}
 
 		foundReceipt := false
+		receiptsMissing := true
 
 		for _, candidate := range candidates {
 			receipt, err := c.Receipt(ctx, candidate.Hash)
 			if err != nil {
-				if !errors.Is(err, ErrNotFound) && !IsRetryable(err) && ctx.Err() == nil {
-					return nil, Entry{}, err
+				if !errors.Is(err, ErrNotFound) {
+					if !IsRetryable(err) && ctx.Err() == nil {
+						return nil, Entry{}, err
+					}
+
+					receiptsMissing = false
 				}
 
 				continue
@@ -220,11 +237,17 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 			return result, candidate, nil
 		}
 
-		if !foundReceipt {
-			if r, entry, err := p.externalReplacement(ctx, o); r != nil {
-				return r, entry, err
-			}
+		if receiptsMissing && !foundReceipt {
+			if r, err := p.externalReplacement(ctx, o, candidates); err != nil {
+				if o.finalized && !p.settle(ctx, candidates, common.Hash{}) {
+					return nil, Entry{}, errors.Join(ErrBroadcastUnknown, ErrJournal)
+				}
 
+				return r, Entry{}, err
+			}
+		}
+
+		if !foundReceipt {
 			if newest := candidates[len(candidates)-1]; newest.Hash != active.entry.Hash {
 				active, err = p.w.fromEntry(newest)
 				if err != nil {
@@ -256,6 +279,13 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 }
 
 func (p *Pending) candidates(ctx context.Context) ([]Entry, error) {
+	entries, _, err := p.attempts(ctx)
+	return entries, err
+}
+
+// attempts follows journaled replacement links for this payment. Another
+// payment can share a nonce when independent allocators race.
+func (p *Pending) attempts(ctx context.Context) ([]Entry, bool, error) {
 	var (
 		entries []Entry
 		err     error
@@ -267,30 +297,74 @@ func (p *Pending) candidates(ctx context.Context) ([]Entry, error) {
 	}
 
 	if err != nil {
-		return nil, journalError(err)
+		return nil, false, journalError(err)
 	}
 
-	candidates := []Entry{p.entry}
+	byHash := map[common.Hash]Entry{
+		p.entry.Hash: p.entry,
+	}
+	children := make(map[common.Hash][]common.Hash)
+
 	for _, entry := range entries {
-		if entry.ChainID == p.entry.ChainID && entry.Nonce == p.entry.Nonce {
-			if entry.Hash == p.entry.Hash {
-				candidates[0] = entry
-			} else {
-				candidates = append(candidates, entry)
-			}
+		if entry.ChainID != p.entry.ChainID || entry.From != p.entry.From || entry.Nonce != p.entry.Nonce {
+			continue
 		}
+
+		byHash[entry.Hash] = entry
 	}
-	// Check the newest replacement last when choosing bytes to rebroadcast.
-	for i := 1; i < len(candidates); i++ {
-		for j := i; j > 0 && candidates[j].CreatedAt.Before(candidates[j-1].CreatedAt); j-- {
-			candidates[j], candidates[j-1] = candidates[j-1], candidates[j]
+
+	for hash, entry := range byHash {
+		children[entry.Replaces] = append(children[entry.Replaces], hash)
+	}
+
+	var candidates []Entry
+
+	queue := []common.Hash{p.entry.Hash}
+	for len(queue) > 0 {
+		hash := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+
+		entry, ok := byHash[hash]
+		if !ok || entry.Payload != p.entry.Payload || entry.Key != p.entry.Key {
+			continue
+		}
+
+		delete(byHash, hash)
+
+		candidates = append(candidates, entry)
+
+		queue = append(queue, children[hash]...)
+		if entry.Replaces != (common.Hash{}) {
+			queue = append(queue, entry.Replaces)
 		}
 	}
 
-	return candidates, nil
+	if len(candidates) == 0 {
+		return nil, false, journalError(errors.New("journal changed transaction identity"))
+	}
+
+	// Check the newest replacement last when choosing bytes to rebroadcast.
+	slices.SortFunc(candidates, func(a, b Entry) int {
+		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
+			return order
+		}
+
+		return bytes.Compare(a.Hash[:], b.Hash[:])
+	})
+
+	return candidates, len(byHash) != 0, nil
 }
 
 func (p *Pending) settle(ctx context.Context, entries []Entry, hash common.Hash) bool {
+	if _, ok := p.w.c.journal.(JournalHistory); !ok {
+		for _, entry := range entries {
+			if entry.Hash == hash && entry.Replaces != (common.Hash{}) {
+				// Preserve the complete replacement path in Open.
+				return true
+			}
+		}
+	}
+
 	for _, entry := range entries {
 		if entry.Hash == hash {
 			continue
@@ -305,10 +379,6 @@ func (p *Pending) settle(ctx context.Context, entries []Entry, hash common.Hash)
 	for _, entry := range entries {
 		if entry.Hash != hash {
 			continue
-		}
-		// Without a history lookup, the winner must remain discoverable in Open.
-		if _, ok := p.w.c.journal.(JournalHistory); !ok && entry.Replaces != (common.Hash{}) {
-			return true
 		}
 
 		entry.State = EntryFinal
@@ -385,7 +455,7 @@ const (
 // Resolve waits for finality and reports whether a journaled cancellation won.
 func (p *Pending) Resolve(ctx context.Context) (Outcome, error) {
 	r, e, err := p.wait(ctx, []WaitOption{UntilFinalized()})
-	if r == nil {
+	if r == nil || r.NoOp {
 		return "", err
 	}
 
@@ -480,9 +550,13 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 		return nil, errors.New("evmkit: invalid replacement fee increase")
 	}
 
-	candidates, err := p.candidates(ctx)
+	candidates, conflict, err := p.attempts(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	if conflict {
+		return nil, ErrReplaced
 	}
 
 	for _, entry := range candidates {
@@ -521,9 +595,29 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 		MaxFee:         bump(original.GasFeeCap()),
 		MaxPriorityFee: bump(original.GasTipCap()),
 	}
-	if original.Type() != types.DynamicFeeTxType {
+	if original.Type() == types.DynamicFeeTxType {
+		header, err := w.c.HeaderByNumber(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		if header.BaseFee != nil {
+			market := new(big.Int).Add(header.BaseFee, fees.MaxPriorityFee)
+			if market.Cmp(fees.MaxFee) > 0 {
+				fees.MaxFee = market
+			}
+		}
+	} else {
+		price, err := w.c.SuggestGasPrice(ctx)
+		if err != nil {
+			return nil, err
+		}
+
 		fees = Fees{
 			GasPrice: bump(original.GasPrice()),
+		}
+		if price.Cmp(fees.GasPrice) > 0 {
+			fees.GasPrice = price
 		}
 	}
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bpradana/evmkit"
@@ -41,6 +40,10 @@ func (s *RedisStore) key(from common.Address) string {
 	return s.prefix + ":journal:" + strconv.FormatUint(s.chain, 10) + ":" + from.Hex()
 }
 
+func redisNonceKey(key string, nonce uint64) string {
+	return key + ":nonce:" + strconv.FormatUint(nonce, 10)
+}
+
 const putRedis = `
 local body = cjson.decode(ARGV[2])
 local old_raw = redis.call('HGET', KEYS[1], ARGV[1])
@@ -55,6 +58,12 @@ if ARGV[3] ~= "" then
     redis.call('HSET', KEYS[1], ARGV[3], ARGV[1])
 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('SADD', KEYS[2], ARGV[1])
+if body.State == 'final' or body.State == 'superseded' then
+    redis.call('SREM', KEYS[3], ARGV[1])
+else
+    redis.call('SADD', KEYS[3], ARGV[1])
+end
 redis.call('HINCRBY', KEYS[1], 'durability', 1)
 return 1`
 
@@ -83,7 +92,9 @@ func (s *RedisStore) Put(ctx context.Context, e evmkit.Entry) error {
 		_ = conn.Close()
 	}()
 
-	wrote, err := conn.Eval(ctx, putRedis, []string{s.key(e.From)}, "entry:"+e.Hash.Hex(), payload, key).Int()
+	sender := s.key(e.From)
+
+	wrote, err := conn.Eval(ctx, putRedis, []string{sender, redisNonceKey(sender, e.Nonce), sender + ":open"}, "entry:"+e.Hash.Hex(), payload, key).Int()
 	if err != nil {
 		return err
 	}
@@ -134,29 +145,75 @@ func (s *RedisStore) ByKey(ctx context.Context, from common.Address, key string)
 
 // Open returns outstanding signed entries for an account.
 func (s *RedisStore) Open(ctx context.Context, from common.Address) ([]evmkit.Entry, error) {
-	return s.entries(ctx, from, func(e evmkit.Entry) bool {
-		return e.State != evmkit.EntryFinal && e.State != evmkit.EntrySuperseded
-	})
-}
+	key := s.key(from)
 
-// ByNonce returns all stored attempts for one nonce, including final entries.
-func (s *RedisStore) ByNonce(ctx context.Context, from common.Address, nonce uint64) ([]evmkit.Entry, error) {
-	return s.entries(ctx, from, func(e evmkit.Entry) bool {
-		return e.Nonce == nonce
-	})
-}
-
-func (s *RedisStore) entries(ctx context.Context, from common.Address, include func(evmkit.Entry) bool) ([]evmkit.Entry, error) {
-	values, err := s.client.HGetAll(ctx, s.key(from)).Result()
+	entries, err := s.entries(ctx, key, key+":open")
 	if err != nil {
 		return nil, err
 	}
 
-	var entries []evmkit.Entry
+	// An entry may settle between the set lookup and the hash lookup.
+	open := entries[:0]
+	for _, e := range entries {
+		if e.State != evmkit.EntryFinal && e.State != evmkit.EntrySuperseded {
+			open = append(open, e)
+		}
+	}
 
-	for k, raw := range values {
-		if !strings.HasPrefix(k, "entry:") {
-			continue
+	return open, nil
+}
+
+// ByNonce returns all stored attempts for one nonce, including final entries.
+func (s *RedisStore) ByNonce(ctx context.Context, from common.Address, nonce uint64) ([]evmkit.Entry, error) {
+	key := s.key(from)
+	return s.entries(ctx, key, redisNonceKey(key, nonce))
+}
+
+// Older stores contain only the entry hash. Build the indexes once, atomically
+// with respect to Put. Read the nonce as a string to keep all 64 bits.
+var indexRedis = redis.NewScript(`
+if redis.call('HEXISTS', KEYS[1], 'indexed:v1') == 1 then return 1 end
+local values = redis.call('HGETALL', KEYS[1])
+for i = 1, #values, 2 do
+    local field = values[i]
+    if string.sub(field, 1, 6) == 'entry:' then
+        local raw = values[i + 1]
+        local body = cjson.decode(raw)
+        local nonce = string.match(raw, '"Nonce"%s*:%s*(%d+)')
+        if not nonce then return redis.error_reply('invalid journal nonce') end
+        redis.call('SADD', KEYS[1] .. ':nonce:' .. nonce, field)
+        if body.State ~= 'final' and body.State ~= 'superseded' then
+            redis.call('SADD', KEYS[2], field)
+        end
+    end
+end
+redis.call('HSET', KEYS[1], 'indexed:v1', '1')
+return 1`)
+
+func (s *RedisStore) entries(ctx context.Context, key, index string) ([]evmkit.Entry, error) {
+	if s.client == nil {
+		return nil, errors.New("journal: missing Redis client")
+	}
+
+	if err := indexRedis.Run(ctx, s.client, []string{key, key + ":open"}).Err(); err != nil {
+		return nil, err
+	}
+
+	fields, err := s.client.SMembers(ctx, index).Result()
+	if err != nil || len(fields) == 0 {
+		return nil, err
+	}
+
+	values, err := s.client.HMGet(ctx, key, fields...).Result()
+	if err != nil {
+		return nil, err
+	}
+
+	entries := make([]evmkit.Entry, 0, len(values))
+	for _, value := range values {
+		raw, ok := value.(string)
+		if !ok {
+			return nil, errors.New("journal: missing indexed Redis entry")
 		}
 
 		var entry evmkit.Entry
@@ -164,9 +221,7 @@ func (s *RedisStore) entries(ctx context.Context, from common.Address, include f
 			return nil, err
 		}
 
-		if include(entry) {
-			entries = append(entries, entry)
-		}
+		entries = append(entries, entry)
 	}
 
 	return entries, nil

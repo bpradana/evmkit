@@ -262,7 +262,7 @@ func (s *LogStream) Watch() iter.Seq2[Log, error] {
 				reorg := head < lastNumber
 				if !reorg {
 					header, err := s.c.header(ctx, new(big.Int).SetUint64(lastNumber))
-					if err != nil {
+					if err != nil && !errors.Is(err, ethereum.NotFound) {
 						if ctx.Err() == nil {
 							yield(Log{}, err)
 						}
@@ -270,7 +270,7 @@ func (s *LogStream) Watch() iter.Seq2[Log, error] {
 						return
 					}
 
-					reorg = header.Hash() != lastHash
+					reorg = err != nil || header.Hash() != lastHash
 				}
 
 				if reorg {
@@ -282,6 +282,8 @@ func (s *LogStream) Watch() iter.Seq2[Log, error] {
 					if head >= 128 {
 						next = max(first, head-128)
 					}
+
+					lastHash = common.Hash{}
 				}
 			}
 
@@ -301,36 +303,16 @@ func (s *LogStream) Watch() iter.Seq2[Log, error] {
 			}
 
 			if next <= tip {
-				if !s.scan(ctx, next, tip, 2000, func(l Log, err error) bool {
-					if err != nil {
-						return yield(l, err)
+				if !s.unconfirmed {
+					if !s.scan(ctx, next, tip, 2000, yield) {
+						return
 					}
+				} else {
+					// Limit buffering to one page while checking that the log
+					// query and the previous page still share a canonical chain.
+					tip = next + min(tip-next, 1999)
 
-					if s.unconfirmed {
-						block := seen[l.BlockNumber]
-						for _, existing := range block.logs {
-							if existing.BlockHash == l.BlockHash && existing.Index == l.Index {
-								return true
-							}
-						}
-
-						block.hash = l.BlockHash
-						block.logs = append(block.logs, l)
-						seen[l.BlockNumber] = block
-					}
-
-					return yield(l, nil)
-				}) {
-					return
-				}
-
-				if tip == math.MaxUint64 {
-					return
-				}
-
-				next = tip + 1
-				if s.unconfirmed {
-					header, err := s.c.header(ctx, new(big.Int).SetUint64(tip))
+					logs, hash, err := s.unconfirmedPage(ctx, next, tip, lastNumber, lastHash)
 					if err != nil {
 						if ctx.Err() == nil {
 							yield(Log{}, err)
@@ -339,8 +321,39 @@ func (s *LogStream) Watch() iter.Seq2[Log, error] {
 						return
 					}
 
-					lastNumber, lastHash = tip, header.Hash()
+					if hash == (common.Hash{}) {
+						if !heads.wait(ctx, interval, s.c) {
+							return
+						}
+
+						continue
+					}
+
+					lastNumber, lastHash = tip, hash
+
+					for _, l := range logs {
+						block := seen[l.BlockNumber]
+						if slices.ContainsFunc(block.logs, func(existing Log) bool {
+							return existing.BlockHash == l.BlockHash && existing.Index == l.Index
+						}) {
+							continue
+						}
+
+						block.hash = l.BlockHash
+						block.logs = append(block.logs, l)
+
+						seen[l.BlockNumber] = block
+						if !yield(l, nil) {
+							return
+						}
+					}
 				}
+
+				if tip == math.MaxUint64 {
+					return
+				}
+
+				next = tip + 1
 			}
 
 			for n := range seen {
@@ -349,11 +362,74 @@ func (s *LogStream) Watch() iter.Seq2[Log, error] {
 				}
 			}
 
+			if next <= head && s.unconfirmed {
+				continue
+			}
+
 			if !heads.wait(ctx, interval, s.c) {
 				return
 			}
 		}
 	}
+}
+
+// unconfirmedPage returns a zero hash when its anchors changed during the scan.
+func (s *LogStream) unconfirmedPage(ctx context.Context, from, tip, lastNumber uint64, lastHash common.Hash) ([]Log, common.Hash, error) {
+	at := new(big.Int).SetUint64(tip)
+
+	before, err := s.c.header(ctx, at)
+	if err != nil {
+		if errors.Is(err, ethereum.NotFound) {
+			return nil, common.Hash{}, nil
+		}
+
+		return nil, common.Hash{}, err
+	}
+
+	var logs []Log
+
+	s.scan(ctx, from, tip, 2000, func(l Log, scanErr error) bool {
+		if scanErr != nil {
+			err = scanErr
+			return false
+		}
+
+		logs = append(logs, l)
+
+		return true
+	})
+
+	if err != nil {
+		return nil, common.Hash{}, err
+	}
+
+	after, err := s.c.header(ctx, at)
+	if errors.Is(err, ethereum.NotFound) || err == nil && after.Hash() != before.Hash() {
+		return nil, common.Hash{}, nil
+	}
+
+	if err != nil {
+		return nil, common.Hash{}, err
+	}
+
+	if lastHash != (common.Hash{}) {
+		previous, err := s.c.header(ctx, new(big.Int).SetUint64(lastNumber))
+		if errors.Is(err, ethereum.NotFound) || err == nil && previous.Hash() != lastHash {
+			return nil, common.Hash{}, nil
+		}
+
+		if err != nil {
+			return nil, common.Hash{}, err
+		}
+	}
+
+	for _, l := range logs {
+		if l.BlockNumber == tip && l.BlockHash != before.Hash() {
+			return nil, common.Hash{}, nil
+		}
+	}
+
+	return logs, before.Hash(), nil
 }
 
 func (s *LogStream) recheck(ctx context.Context, head uint64, seen map[uint64]watchedBlock, yield func(Log, error) bool) bool {

@@ -71,17 +71,27 @@ type NonceManager interface {
 	Done(common.Address, uint64, bool)
 }
 
+type memoryEntryID struct {
+	chain uint64
+	hash  common.Hash
+}
+
+type memoryAccount struct {
+	entries map[memoryEntryID]Entry
+	keys    map[string]map[uint64]memoryEntryID
+	open    map[memoryEntryID]struct{}
+	nonces  map[uint64][]memoryEntryID
+}
+
 // MemoryJournal is a concurrent journal scoped to a single process.
 type MemoryJournal struct {
-	mu      sync.RWMutex
-	entries map[common.Hash]Entry
+	mu       sync.RWMutex
+	accounts map[common.Address]*memoryAccount
 }
 
 // NewMemoryJournal creates an empty in-process journal.
 func NewMemoryJournal() *MemoryJournal {
-	return &MemoryJournal{
-		entries: make(map[common.Hash]Entry),
-	}
+	return &MemoryJournal{}
 }
 
 // Put records or updates a transaction and checks idempotency conflicts.
@@ -93,36 +103,73 @@ func (j *MemoryJournal) Put(ctx context.Context, e Entry) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
-	if j.entries == nil {
-		j.entries = make(map[common.Hash]Entry)
+	if j.accounts == nil {
+		j.accounts = make(map[common.Address]*memoryAccount)
 	}
 
-	for _, old := range j.entries {
-		if old.ChainID != e.ChainID || old.From != e.From {
-			continue
+	account := j.accounts[e.From]
+	if account == nil {
+		account = &memoryAccount{
+			entries: make(map[memoryEntryID]Entry),
+			keys:    make(map[string]map[uint64]memoryEntryID),
+			open:    make(map[memoryEntryID]struct{}),
+			nonces:  make(map[uint64][]memoryEntryID),
+		}
+		j.accounts[e.From] = account
+	}
+
+	id := memoryEntryID{
+		chain: e.ChainID,
+		hash:  e.Hash,
+	}
+
+	old, exists := account.entries[id]
+	if exists {
+		if !bytes.Equal(old.Signed, e.Signed) || old.Nonce != e.Nonce {
+			return errors.New("evmkit: journal hash collision")
 		}
 
-		if old.Hash == e.Hash {
-			if !bytes.Equal(old.Signed, e.Signed) {
-				return errors.New("evmkit: journal hash collision")
-			}
-
-			if old.State == EntryFinal || old.State == EntrySuperseded {
-				return nil
-			}
-
-			if e.Key == "" {
-				e.Key = old.Key
-			}
-		}
-
-		if e.Key != "" && old.Key == e.Key && (old.Payload != e.Payload || old.Nonce != e.Nonce) {
+		if old.Key != "" && e.Key != "" && old.Key != e.Key {
 			return ErrKeyReused
 		}
+
+		if old.State == EntryFinal || old.State == EntrySuperseded || old.Key != "" && e.Key == "" {
+			return nil
+		}
+	}
+
+	if e.Key != "" {
+		byChain := account.keys[e.Key]
+		if byChain == nil {
+			byChain = make(map[uint64]memoryEntryID)
+			account.keys[e.Key] = byChain
+		}
+
+		previous, found := byChain[e.ChainID]
+		if found {
+			keyed := account.entries[previous]
+			if keyed.Payload != e.Payload || keyed.Nonce != e.Nonce {
+				return ErrKeyReused
+			}
+		}
+
+		if !found || account.entries[previous].Replaces != (common.Hash{}) && e.Replaces == (common.Hash{}) {
+			byChain[e.ChainID] = id
+		}
+	}
+
+	if !exists {
+		account.nonces[e.Nonce] = append(account.nonces[e.Nonce], id)
+	}
+
+	if e.State == EntryFinal || e.State == EntrySuperseded {
+		delete(account.open, id)
+	} else {
+		account.open[id] = struct{}{}
 	}
 
 	e.Signed = bytes.Clone(e.Signed)
-	j.entries[e.Hash] = e
+	account.entries[id] = e
 
 	return nil
 }
@@ -136,10 +183,13 @@ func (j *MemoryJournal) ByKey(ctx context.Context, from common.Address, key stri
 	j.mu.RLock()
 	defer j.mu.RUnlock()
 
-	for _, e := range j.entries {
-		if e.From == from && e.Key == key && key != "" && e.Replaces == (common.Hash{}) {
-			e.Signed = bytes.Clone(e.Signed)
-			return e, true, nil
+	if account := j.accounts[from]; account != nil {
+		for _, id := range account.keys[key] {
+			e := account.entries[id]
+			if e.Replaces == (common.Hash{}) {
+				e.Signed = bytes.Clone(e.Signed)
+				return e, true, nil
+			}
 		}
 	}
 
@@ -155,12 +205,16 @@ func (j *MemoryJournal) Open(ctx context.Context, from common.Address) ([]Entry,
 	j.mu.RLock()
 	defer j.mu.RUnlock()
 
-	var entries []Entry
-	for _, e := range j.entries {
-		if e.From == from && e.State != EntryFinal && e.State != EntrySuperseded {
-			e.Signed = bytes.Clone(e.Signed)
-			entries = append(entries, e)
-		}
+	account := j.accounts[from]
+	if account == nil {
+		return nil, nil
+	}
+
+	entries := make([]Entry, 0, len(account.open))
+	for id := range account.open {
+		e := account.entries[id]
+		e.Signed = bytes.Clone(e.Signed)
+		entries = append(entries, e)
 	}
 
 	slices.SortFunc(entries, func(a, b Entry) int {
@@ -179,13 +233,18 @@ func (j *MemoryJournal) ByNonce(ctx context.Context, from common.Address, nonce 
 	j.mu.RLock()
 	defer j.mu.RUnlock()
 
-	var result []Entry
+	account := j.accounts[from]
+	if account == nil {
+		return nil, nil
+	}
 
-	for _, e := range j.entries {
-		if e.From == from && e.Nonce == nonce {
-			e.Signed = bytes.Clone(e.Signed)
-			result = append(result, e)
-		}
+	ids := account.nonces[nonce]
+
+	result := make([]Entry, 0, len(ids))
+	for _, id := range ids {
+		e := account.entries[id]
+		e.Signed = bytes.Clone(e.Signed)
+		result = append(result, e)
 	}
 
 	return result, nil

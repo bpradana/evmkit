@@ -41,7 +41,40 @@ if err != nil {
 fmt.Println(receipt.TxHash)
 ```
 
-`EnsureAllowance` returns a completed no-op when the current allowance is sufficient. In that case `Wait` returns a nil receipt and a nil error. Budget the exact allowance needed for your application. `tokens.Unlimited()` is available for integrations that explicitly use a maximum approval. Review the token’s approval behavior when changing a nonzero allowance.
+`EnsureAllowance` skips the send when the current allowance is sufficient. In that case `Wait` returns a synthetic receipt with `NoOp == true` and unset block and transaction fields. Budget the exact allowance your application needs. Integrations that explicitly require a maximum approval can use `tokens.Unlimited()`.
+
+### Change a nonzero allowance on a zero-first token
+
+Some tokens, including USDT on Ethereum, require the current allowance to be zero before setting a new nonzero value. For a token with that rule, check the current allowance, explicitly approve zero if a reset is needed, and wait for settlement before submitting the new approval. Use separate durable keys for both steps and serialize changes for the same owner, token, and spender.
+
+```go
+writer := token.WithWallet(wallet)
+
+current, err := token.Allowance(ctx, wallet.Address(), spender)
+if err != nil {
+	return err
+}
+
+if current.Cmp(amount) >= 0 {
+	return nil
+}
+
+if current.Sign() != 0 {
+	reset := writer.Approve(ctx, spender, new(big.Int), evmkit.Key(approvalID+"/reset"))
+	if _, err := reset.Wait(ctx, evmkit.UntilFinalized()); err != nil {
+		return err
+	}
+}
+
+approval := writer.EnsureAllowance(ctx, spender, amount, evmkit.Key(approvalID+"/set"))
+_, err = approval.Wait(ctx, evmkit.UntilFinalized())
+
+return err
+```
+
+During the reset the spender's allowance is zero. If the new approval fails, reconcile its receipt or journal entry before retrying with the same key.
+
+## Work with NFTs
 
 Use `tokens.ERC721` for unique token IDs and `tokens.ERC1155` for balances per ID. Their writers expose applicable safe transfer and operator approval methods. A receiving contract must support the relevant receiver interface for safe transfers.
 

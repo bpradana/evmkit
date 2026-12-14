@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.1
+
+- Reuse nonces from rolled-back SQL preparations and keep keyed pool retries on their journaled signer when membership changes.
+- Detect older external replacements at the requested confirmation depth, and refuse to fee-bump a competing payment.
+- Index journal entries by nonce and retain settled payment keys for retries.
+- Return a synthetic receipt marked `NoOp` when no approval is needed.
+- Handle provider head differences in quorum height reads, respect deadlines in the endpoint limiter, and verify unconfirmed log pages across reorgs.
+
 ## v0.1.0
 
 - Add typed ERC-4626 vault, WETH9-compatible wrapped native, and ERC-6909 multi-token wrappers.

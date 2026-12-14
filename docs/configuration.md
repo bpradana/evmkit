@@ -48,9 +48,9 @@ Supply an expected chain with `WithChain`, or set `Config.ChainID` or `EVM_CHAIN
 | `Failover()` | Tries endpoints in configuration order for retryable operations |
 | `RoundRobin()` | Rotates the first endpoint |
 | `Fastest()` | Prefers endpoints based on observed latency |
-| `Quorum(n)` | Sends eligible read requests to multiple endpoints and returns a result after `n` agree |
+| `Quorum(n)` | Sends eligible reads to multiple endpoints and requires `n` agreeing responses, with a height rule for `eth_blockNumber` |
 
-Environment equivalents are `failover`, `round_robin`, `fastest`, and `quorum:N`. Quorum agreement compares RPC responses. Reads at latest state can legitimately disagree when nodes observe different heads. Pin a block number or hash when the call requires a consistent reference.
+Environment equivalents are `failover`, `round_robin`, `fastest`, and `quorum:N`. For `eth_blockNumber`, quorum returns the highest height reached by at least `n` providers. This establishes a height, and the block at that height still requires its own agreement check. Other quorum methods compare RPC responses. Reads at latest state can legitimately disagree when nodes observe different heads. Pin a block number or hash when the call requires a consistent reference.
 
 ## Timeouts, retries, and lifecycle
 

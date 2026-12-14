@@ -10,13 +10,13 @@ A journal stores signed transaction bytes before broadcast. It lets the wallet r
 | SQL | `journal.SQL(db, dialect, chainID)`, then `Migrate(ctx)` | PostgreSQL, SQLite, or MySQL through an application-provided driver |
 | Redis | `journal.Redis(client, prefix, chainID)` | Redis 7.2 or newer with AOF enabled and local fsync confirmation |
 
-Use a dedicated chain scope per journal. The Redis prefix also provides application isolation. Keep a single active sender per signing account unless your deployment coordinates both nonce assignment and recovery across workers.
+Use a dedicated chain scope per journal. The Redis prefix also provides application isolation. The default nonce allocator is local to one client. When more than one client or process sends for the same account, share a `NonceManager` and durable journal and coordinate recovery across workers.
 
 Treat the journal as sensitive operational data. A party with the signed bytes can broadcast a valid signed transaction. Restrict access to the store and its backups. Transaction hashes and entry states are usually sufficient for logs.
 
 ## Configure a SQL journal
 
-Open a `*sql.DB` using your chosen driver and run `Migrate` during setup. Use the same chain preset for your RPC client and journal.
+Open a `*sql.DB` using your chosen driver and run `Migrate` during setup. Use the same chain preset for your RPC client and journal. Run `Migrate` when upgrading an existing store so it adds the sender and nonce index.
 
 ```go
 store := journal.SQL(db, journal.PostgreSQL, chains.Base().ID)
@@ -52,7 +52,7 @@ When both records live in the same database, use one SQL transaction.
 
 ## Configure a Redis journal
 
-Start Redis with AOF enabled. The adapter uses `WAITAOF` to confirm local persistence before a write succeeds. Ensure your deployment supports that command and the application has permission to use it.
+Start Redis with AOF enabled and configure it without key eviction. The adapter uses `WAITAOF` to confirm local persistence before a write succeeds. Ensure your deployment supports that command and the application has permission to use it. Upgrade all writers using the same prefix together. The first open-entry or nonce lookup for an existing sender builds that sender’s Redis indexes from the existing journal. This one-time operation scans the sender’s history.
 
 ```go
 store := journal.Redis(redisClient, "billing:production", chains.Base().ID)
@@ -70,6 +70,10 @@ defer func() {
 ```
 
 Pass a constructed store with `WithJournal`. The `evmkit journal` CLI separately accepts a Redis URL through `--store` or `EVM_JOURNAL`. [CLI reference](cli.md#inspect-or-repair-a-redis-journal)
+
+## Retain payment history
+
+The stores keep finalized and superseded records available to resolve replacements and identify past payments by key. Open-entry lookups exclude settled entries. Deleting historical keys removes their retry protection, so tie any retention policy to the application’s maximum retry window and its durable payment records.
 
 ## Recover after an interruption
 

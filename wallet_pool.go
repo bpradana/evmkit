@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"sync"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -29,27 +30,114 @@ func NewWalletPool(c *Client, signers ...Signer) *WalletPool {
 	return p
 }
 
-// Send submits a transaction using the next wallet.
+// Send distributes unkeyed sends round-robin. A keyed send first checks all
+// configured signers' journals, then hashes the key if it is new. Keep prior
+// signers available for retries and coordinate membership across clients.
 func (p *WalletPool) Send(ctx context.Context, tx Tx, opts ...TxOption) *Pending {
-	p.mu.Lock()
 	if len(p.wallets) == 0 {
-		p.mu.Unlock()
+		return Failed(errors.New("evmkit: wallet pool has no signers"))
+	}
 
-		return &Pending{
-			err: errors.New("evmkit: wallet pool has no signers"),
+	o := options(opts)
+	if o.key != "" {
+		return p.sendKeyed(ctx, tx, o)
+	}
+
+	p.mu.Lock()
+	i := p.next
+	p.next = (p.next + 1) % len(p.wallets)
+	p.mu.Unlock()
+
+	return p.wallets[i].submit(ctx, tx, false, true, o)
+}
+
+func (p *WalletPool) sendKeyed(ctx context.Context, tx Tx, o txOptions) *Pending {
+	c := p.wallets[0].c
+	hash := crypto.Keccak256([]byte(o.key))
+	index := new(big.Int).SetBytes(hash)
+
+	i := int(index.Mod(index, big.NewInt(int64(len(p.wallets)))).Int64())
+	if c.cfg.Mode != "live" || o.sqlTx != nil {
+		return p.wallets[i].submit(ctx, tx, false, true, o)
+	}
+
+	ctx, done, err := c.activity(ctx)
+	if err != nil {
+		return Failed(err)
+	}
+	defer done()
+
+	// Bound lock storage while coordinating retries across pools on this client.
+	value, ok := c.poolKeys.Load(hash[0])
+	if !ok {
+		value, _ = c.poolKeys.LoadOrStore(hash[0], make(chan struct{}, 1))
+	}
+
+	gate := value.(chan struct{})
+	select {
+	case gate <- struct{}{}:
+	case <-ctx.Done():
+		return Failed(ctx.Err())
+	}
+
+	defer func() {
+		<-gate
+	}()
+
+	var owner *Wallet
+
+	checked := make(map[common.Address]bool)
+
+	for _, wallet := range p.wallets {
+		from := wallet.Address()
+		if checked[from] {
+			continue
+		}
+
+		checked[from] = true
+
+		found, err := wallet.hasPoolKey(ctx, o.key)
+		if err != nil {
+			return Failed(err)
+		}
+
+		if found {
+			if owner != nil {
+				return Failed(journalError(ErrKeyReused))
+			}
+
+			owner = wallet
 		}
 	}
 
-	i := p.next
-
-	if key := options(opts).key; key != "" {
-		hash := crypto.Keccak256([]byte(key))
-		index := new(big.Int).SetBytes(hash)
-		i = int(index.Mod(index, big.NewInt(int64(len(p.wallets)))).Int64())
-	} else {
-		p.next = (p.next + 1) % len(p.wallets)
+	if owner == nil {
+		owner = p.wallets[i]
 	}
-	p.mu.Unlock()
 
-	return p.wallets[i].Send(ctx, tx, opts...)
+	return owner.submit(ctx, tx, false, true, o)
+}
+
+func (w *Wallet) hasPoolKey(ctx context.Context, key string) (bool, error) {
+	from := w.Address()
+
+	state := w.c.account(from)
+	if err := state.lock(ctx); err != nil {
+		return false, err
+	}
+	defer state.unlock()
+
+	if err := state.checkTransaction(ctx, nil); err != nil {
+		return false, err
+	}
+
+	if state.blocked != nil && state.blocked.Key == key {
+		return true, nil
+	}
+
+	_, found, err := w.c.journal.ByKey(ctx, from, key)
+	if err != nil {
+		return false, journalError(err)
+	}
+
+	return found, nil
 }

@@ -2,6 +2,7 @@ package evmkit
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,7 +105,7 @@ type endpoint struct {
 	url      string
 	verified atomic.Bool
 	latency  atomic.Int64
-	mu       sync.Mutex
+	gate     chan struct{}
 	next     time.Time
 	handler  Handler
 }
@@ -323,12 +324,35 @@ func (c *Client) quorum(ctx context.Context, req *Request) (*Response, error) {
 
 	count := make(map[string]int)
 
-	var failures []error
+	type headResult struct {
+		height hexutil.Uint64
+		resp   *Response
+	}
+
+	var (
+		failures []error
+		heads    []headResult
+	)
 
 	for range c.endpoints {
 		r := <-results
 		if r.err != nil {
 			failures = append(failures, r.err)
+			continue
+		}
+
+		if req.Method == "eth_blockNumber" {
+			var height *hexutil.Uint64
+			if err := json.Unmarshal(r.resp.Result, &height); err != nil || height == nil {
+				failures = append(failures, errors.New("evmkit: invalid block height"))
+				continue
+			}
+
+			heads = append(heads, headResult{
+				height: *height,
+				resp:   r.resp,
+			})
+
 			continue
 		}
 
@@ -349,6 +373,15 @@ func (c *Client) quorum(ctx context.Context, req *Request) (*Response, error) {
 		if count[key] >= n {
 			return r.resp, nil
 		}
+	}
+
+	if len(heads) >= n {
+		// Return the highest block reached by at least n providers.
+		slices.SortFunc(heads, func(a, b headResult) int {
+			return cmp.Compare(b.height, a.height)
+		})
+
+		return heads[n-1].resp, nil
 	}
 
 	return nil, fmt.Errorf("evmkit: %s: quorum of %d did not agree: %w", req.Method, n, errors.Join(append([]error{ErrUnavailable}, failures...)...))
@@ -396,8 +429,19 @@ func (c *Client) attempt(ctx context.Context, ep *endpoint, req *Request) (*Resp
 }
 
 func (ep *endpoint) limit(ctx context.Context, rate float64) error {
-	ep.mu.Lock()
-	defer ep.mu.Unlock()
+	select {
+	case ep.gate <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	defer func() {
+		<-ep.gate
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if d := time.Until(ep.next); d > 0 {
 		if err := pause(ctx, d); err != nil {

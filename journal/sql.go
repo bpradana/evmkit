@@ -75,6 +75,31 @@ func (s *SQLStore) Migrate(ctx context.Context) error {
 		PRIMARY KEY(chain_id,sender,tx_hash),
 		UNIQUE(chain_id,sender,payment_key)
 	)`)
+	if err != nil {
+		return err
+	}
+
+	if s.dialect != MySQL {
+		_, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS evmkit_entries_nonce
+			ON evmkit_entries (chain_id,sender,nonce_value)`)
+
+		return err
+	}
+
+	// MySQL does not support CREATE INDEX IF NOT EXISTS. Check the catalog
+	// after an error so concurrent calls can both complete successfully.
+	_, err = s.db.ExecContext(ctx, `CREATE INDEX evmkit_entries_nonce
+		ON evmkit_entries (chain_id,sender,nonce_value)`)
+	if err != nil {
+		var found int
+
+		check := s.db.QueryRowContext(ctx, `SELECT 1 FROM information_schema.statistics
+			WHERE table_schema = DATABASE() AND table_name = 'evmkit_entries'
+			AND index_name = 'evmkit_entries_nonce' LIMIT 1`).Scan(&found)
+		if check == nil {
+			return nil
+		}
+	}
 
 	return err
 }

@@ -14,7 +14,7 @@ Use `errors.Is` for classifications and `errors.As` to inspect typed errors. `Is
 | `ErrUnderpriced` | Check the node's fee minimum and replacement increase. |
 | `ErrMaxFeeExceeded` | Check the configured fee ceiling. |
 | `ErrReverted` | Inspect `RevertError.Reason`, `Simulated`, and any custom arguments. |
-| `ErrReplaced` | Inspect the receipt for the transaction that consumed that nonce. |
+| `ErrReplaced` | Inspect the replacement receipt when available. A nil receipt means the winner could not be identified. |
 | `ErrAlreadyMined` | Read the existing receipt. |
 | `ErrBroadcastUnknown` | Preserve the payment ID and signed hash while reconciling the outcome. |
 | `ErrJournal` | Restore journal access and recover the signed bytes before continuing. |

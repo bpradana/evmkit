@@ -155,3 +155,112 @@ func TestSQLiteJournalConflictsAndRollback(t *testing.T) {
 		t.Fatalf("final history = %+v, %v", history, err)
 	}
 }
+
+func TestSQLiteRolledBackPrepareDoesNotConsumeNonce(t *testing.T) {
+	for _, prepareAgain := range []bool{false, true} {
+		name := "send"
+		if prepareAgain {
+			name = "prepare"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			db, store := openSQLite(t)
+			chain := evmtest.New(t, evmkit.WithJournal(store))
+			alice, bob := chain.Account("alice"), chain.Account("bob")
+			w := chain.Client().WithSigner(alice)
+			ctx := t.Context()
+
+			dbTx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer func() {
+				_ = dbTx.Rollback()
+			}()
+
+			payment := evmkit.Tx{
+				To:    bob.Address(),
+				Value: units.Ether("1"),
+			}
+
+			rolledBack, err := w.Prepare(ctx, payment, evmkit.Key("rolled-back"), evmkit.InTx(dbTx))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err = dbTx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+
+			var next *evmkit.Pending
+
+			if prepareAgain {
+				signed, err := w.Prepare(ctx, payment, evmkit.Key("new-payment"))
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				next = w.SendRaw(ctx, signed)
+			} else {
+				next = w.Send(ctx, payment, evmkit.Key("new-payment"))
+			}
+
+			if next.Err() != nil || next.Nonce() != rolledBack.Nonce() {
+				t.Fatalf("nonce after rollback = %d, %v; want %d", next.Nonce(), next.Err(), rolledBack.Nonce())
+			}
+
+			open, err := store.Open(ctx, alice.Address())
+			if err != nil || len(open) != 1 || open[0].Key != "new-payment" {
+				t.Fatalf("open entries = %+v, %v", open, err)
+			}
+
+			chain.Mine(1)
+
+			if _, err := next.Wait(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			evmtest.AssertBalance(t, chain, bob.Address(), units.Ether("10001"))
+		})
+	}
+}
+
+func TestSQLiteMigrationAddsNonceIndex(t *testing.T) {
+	db, store := openSQLite(t)
+
+	if _, err := db.ExecContext(t.Context(), "DROP INDEX evmkit_entries_nonce"); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		if err := store.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rows, err := db.QueryContext(t.Context(), "SELECT name FROM pragma_index_info('evmkit_entries_nonce') ORDER BY seqno")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() {
+		_ = rows.Close()
+	}()
+
+	for _, want := range []string{"chain_id", "sender", "nonce_value"} {
+		var got string
+
+		if !rows.Next() {
+			t.Fatalf("missing indexed column %s", want)
+		}
+
+		if err = rows.Scan(&got); err != nil || got != want {
+			t.Fatalf("indexed column = %q, %v; want %q", got, err, want)
+		}
+	}
+
+	if rows.Next() || rows.Err() != nil {
+		t.Fatalf("unexpected index results: %v", rows.Err())
+	}
+}

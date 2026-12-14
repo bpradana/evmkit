@@ -3,6 +3,7 @@ package evmkit_test
 import (
 	"context"
 	"errors"
+	"math/big"
 	"testing"
 	"time"
 
@@ -173,5 +174,176 @@ func TestFinalizedWaitSettlesPaymentInJournal(t *testing.T) {
 
 	if got, err := p.Resolve(ctx); got != evmkit.Executed || err != nil {
 		t.Fatalf("outcome = %s, %v", got, err)
+	}
+}
+
+func TestSpeedUpRefusesAnotherPaymentAtSameNonce(t *testing.T) {
+	chain := evmtest.New(t)
+	w := chain.Client().WithSigner(chain.Account("alice"))
+	bob, carol := chain.Account("bob"), chain.Account("carol")
+
+	payment := evmkit.Tx{
+		To:    bob.Address(),
+		Value: units.Ether("1"),
+	}
+
+	signed, err := w.Prepare(t.Context(), payment, evmkit.Key("bob"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = w.Prepare(t.Context(), evmkit.Tx{
+		To:    carol.Address(),
+		Value: units.Ether("2"),
+	}, evmkit.Key("carol"), evmkit.Nonce(signed.Nonce()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := w.Pending(t.Context(), "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if next, err := first.SpeedUp(t.Context()); next != nil || !errors.Is(err, evmkit.ErrReplaced) {
+		t.Fatalf("speed up = %v, %v", next, err)
+	}
+
+	retried := w.Send(t.Context(), payment, evmkit.Key("bob"))
+	if err = retried.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	chain.Mine(1)
+
+	if _, err = retried.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	evmtest.AssertBalance(t, chain, bob.Address(), units.Ether("10001"))
+	evmtest.AssertBalance(t, chain, carol.Address(), units.Ether("10000"))
+}
+
+func TestSpeedUpUsesCurrentBaseFee(t *testing.T) {
+	chain := evmtest.New(t)
+	c := chain.Client()
+	w := c.WithSigner(chain.Account("alice"))
+
+	_, err := w.Prepare(t.Context(), evmkit.Tx{
+		To:             chain.Account("bob").Address(),
+		MaxFee:         units.Gwei(1),
+		MaxPriorityFee: units.Gwei(1),
+		Gas:            21_000,
+	}, evmkit.Key("low-fee"), evmkit.NoSimulate(), evmkit.NoEstimate())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := w.Pending(t.Context(), "low-fee")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if next, err := first.SpeedUp(t.Context(), evmkit.BumpMaxFee(big.NewInt(1_500_000_000))); next != nil || !errors.Is(err, evmkit.ErrMaxFeeExceeded) {
+		t.Fatalf("capped speed up = %v, %v", next, err)
+	}
+
+	next, err := first.SpeedUp(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hash, err := next.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := c.Transaction(t.Context(), hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	header, err := c.HeaderByNumber(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tip := tx.Transaction.GasTipCap()
+	cap := tx.Transaction.GasFeeCap()
+	required := new(big.Int).Add(header.BaseFee, tip)
+	minTip := big.NewInt(1_125_000_000)
+
+	if cap.Cmp(required) < 0 || tip.Cmp(minTip) < 0 {
+		t.Fatalf("replacement fees cap=%s tip=%s; want at least %s and %s", cap, tip, required, minTip)
+	}
+}
+
+func TestWaitFindsRecentExternalWinnerAndStopsForOldWinner(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		blocks int
+	}{
+		{
+			name:   "recent",
+			blocks: 3,
+		},
+		{
+			name:   "past the search window",
+			blocks: 130,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chain := evmtest.New(t)
+			alice := chain.Account("alice")
+			wallet := chain.Client().WithSigner(alice)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+
+			_, err := wallet.Prepare(ctx, evmkit.Tx{
+				To: chain.Account("bob").Address(),
+			}, evmkit.Key("original"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			original, err := wallet.Pending(ctx, "original")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			external, err := evmkit.Dial(ctx, chain.URL(), evmkit.WithTransport(chain.Transport()))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer func() {
+				_ = external.Close()
+			}()
+
+			winner := external.WithSigner(alice).Send(ctx, evmkit.Tx{
+				To: chain.Account("carol").Address(),
+			})
+
+			hash, err := winner.Hash()
+			if err != nil || winner.Nonce() != original.Nonce() {
+				t.Fatalf("external payment = %v, %v", winner, err)
+			}
+
+			chain.Mine(tc.blocks)
+
+			receipt, err := original.Wait(ctx, evmkit.Confirmations(2))
+			if !errors.Is(err, evmkit.ErrReplaced) {
+				t.Fatalf("wait error = %v", err)
+			}
+
+			if tc.blocks <= 128 && (receipt == nil || receipt.TxHash != hash) {
+				t.Fatalf("recent winner receipt = %v; want %s", receipt, hash)
+			}
+
+			if tc.blocks > 128 && receipt != nil {
+				t.Fatalf("old winner receipt = %v; want nil", receipt)
+			}
+		})
 	}
 }

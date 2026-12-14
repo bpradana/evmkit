@@ -16,6 +16,14 @@ The client’s gas policy sets a fee when the transaction omits it. Configure a 
 
 `evmkit.Key(paymentID)` associates a payment with a journal identity. The journal compares the recipient, amount, calldata, and access list. Changing these values under the same key returns `ErrKeyReused`. Store the key durably and reuse it across attempts for that same business action. Configure a [durable journal](journals.md) for retries across process restarts.
 
+## Use multiple signers or workers
+
+`NewWalletPool` uses round-robin routing for unkeyed sends. For a keyed send, it checks every configured signer's journal for the original payment before choosing an account for a new key. Reordering or adding signers preserves retries as long as the original signer is still in the pool and the original journal is available. **Removing a signer while its payment keys can still be retried can send a duplicate payment.** Route those retries explicitly using the original signer and journal, or preserve the application’s key-to-signer assignment.
+
+Keyed sends through pools on the same client are coordinated in-process. If separate clients or workers can submit the same payment concurrently, serialize by payment key in the application or persist the assigned sender before sending.
+
+The default nonce allocator coordinates one signing account within one client. When multiple clients or processes send from the same account, configure a shared `NonceManager` and shared durable journal. Coordinate recovery across workers as well. [Send journals](journals.md)
+
 ## React to the observed result
 
 | Result | Application response |
@@ -25,7 +33,7 @@ The client’s gas policy sets a fee when the transaction omits it. Configure a 
 | `ErrNonceTooLow` | Reconcile the sender’s nonce, existing receipt, and journal before attempting another payment |
 | `ErrKeyReused` | Stop and compare the stored payload with the business record |
 | Receipt with status zero | Record the mined failure and use `errors.As` to inspect `*RevertError` |
-| `ErrReplaced` | Inspect the returned receipt and determine what consumed the nonce |
+| `ErrReplaced` | Inspect the receipt if available and reconcile the payment before retrying |
 
 `ErrBroadcastUnknown` can occur before the client gets a response or when waiting ends without a settled result. The transaction may still land. `Wait` can rebroadcast the stored signed bytes when the node loses the transaction. A fresh payment key would represent a different logical payment. [Error reference](errors.md) · [Runnable lost-response example](examples/payments/payment_test.go)
 
@@ -33,11 +41,13 @@ The client’s gas policy sets a fee when the transaction omits it. Configure a 
 
 The client’s confirmation count defaults to its chain preset, or one for a custom chain. One confirmation includes the block containing the transaction. Override it for one wait with `evmkit.Confirmations(n)`. Use `evmkit.UntilFinalized()` for stronger settlement on networks with a finalized block tag. Set an overall wait deadline independently of the per-RPC timeout.
 
+If the account nonce has been consumed at the requested confirmation level and none of the journaled attempts has a receipt, `Wait` returns `ErrReplaced`. The receipt can be nil if the winning transaction is outside the recent search window or its receipt is unavailable.
+
 A successful network receipt establishes inclusion at the requested confirmation level. Persist any stronger business requirements separately, such as the events your contract should produce.
 
 ## Replace or cancel a pending transaction
 
-`SpeedUp` signs a higher-fee attempt at the same nonce. `AutoSpeedUp` accepts an interval and caller-supplied fee cap. `Cancel` submits a higher-fee zero-value self-transfer at that nonce. Both attempts can coexist at providers until one is included. The original can still win the race.
+`SpeedUp` signs a higher-fee attempt at the same nonce. It raises the old fee and takes the current base fee or suggested legacy gas price into account. It refuses to sign when the journal records a competing payment at that nonce. `AutoSpeedUp` accepts an interval and caller-supplied fee cap. `Cancel` submits a higher-fee zero-value self-transfer at that nonce. Both attempts can coexist at providers until one is included. The original can still win the race.
 
 Call `Resolve` on the original pending handle to wait for finality and determine the journaled outcome. It reports `Executed` or `Cancelled` when it can establish that outcome. A returned error or an externally replaced transaction may require additional reconciliation. [Journal inspection](cli.md#inspect-or-repair-a-redis-journal)
 

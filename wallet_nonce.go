@@ -22,6 +22,7 @@ func (s *accountState) checkTransaction(ctx context.Context, requested *sql.Tx) 
 	case errors.Is(err, sql.ErrTxDone):
 		s.preparing = nil
 		s.initialized = false
+		s.next = 0
 
 		return nil
 	case err != nil:

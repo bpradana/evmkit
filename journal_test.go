@@ -96,3 +96,62 @@ func TestMemoryJournalRejectsConcurrentConflictingPayments(t *testing.T) {
 		t.Fatalf("success = %d, conflicts = %d", success, conflicts)
 	}
 }
+
+func TestMemoryJournalIndexesReplacementHistory(t *testing.T) {
+	var journal MemoryJournal
+
+	original := Entry{
+		ChainID: 1,
+		From:    common.HexToAddress("0x42"),
+		Key:     "payout",
+		Hash:    common.HexToHash("0x1"),
+		Nonce:   4,
+		Signed:  []byte{1},
+		State:   EntryPrepared,
+	}
+
+	replacement := original
+
+	replacement.Hash = common.HexToHash("0x2")
+	replacement.Replaces = original.Hash
+	replacement.Signed = []byte{2}
+	other := original
+
+	other.Nonce++
+	other.Key = "other"
+	other.Hash = common.HexToHash("0x3")
+
+	for _, e := range []Entry{replacement, original, other} {
+		if err := journal.Put(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	original.State = EntrySuperseded
+	replacement.State = EntryFinal
+
+	for _, e := range []Entry{original, replacement} {
+		if err := journal.Put(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if entry, found, err := journal.ByKey(t.Context(), original.From, original.Key); err != nil || !found || entry.Hash != original.Hash || entry.State != EntrySuperseded {
+		t.Fatalf("key entry = %+v, %t, %v", entry, found, err)
+	}
+
+	if open, err := journal.Open(t.Context(), original.From); err != nil || len(open) != 1 || open[0].Hash != other.Hash {
+		t.Fatalf("open entries = %+v, %v", open, err)
+	}
+
+	entries, err := journal.ByNonce(t.Context(), original.From, original.Nonce)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("nonce entries = %+v, %v", entries, err)
+	}
+
+	for _, e := range entries {
+		if e.State != EntryFinal && e.State != EntrySuperseded {
+			t.Fatalf("nonce entry = %+v", e)
+		}
+	}
+}

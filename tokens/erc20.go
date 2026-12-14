@@ -177,6 +177,8 @@ func (w *ERC20Writer) amountWrite(ctx context.Context, amount *big.Int, method s
 }
 
 // EnsureAllowance skips approval if the current allowance is already sufficient.
+// For tokens that require a zero allowance before a nonzero approval, submit
+// and settle a separate Approve with zero before calling EnsureAllowance.
 func (w *ERC20Writer) EnsureAllowance(ctx context.Context, spender common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
 	if err := checkAmount(amount); err != nil {
 		return evmkit.Failed(err)

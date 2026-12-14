@@ -335,6 +335,7 @@ func Fastest() Option {
 }
 
 // Quorum requires n independent endpoints to agree on a read.
+// BlockNumber returns the highest height reached by at least n providers.
 func Quorum(n int) Option {
 	return func(s *settings) {
 		s.Routing = fmt.Sprintf("quorum:%d", n)

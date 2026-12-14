@@ -45,6 +45,7 @@ type Client struct {
 	ownedENS     *Client
 	ensCache     sync.Map
 	accounts     sync.Map
+	poolKeys     sync.Map
 	warnMemory   sync.Once
 	customErrors sync.Map
 	batcher      *autoBatcher
@@ -78,6 +79,7 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 	for _, url := range s.RPC {
 		c.endpoints = append(c.endpoints, &endpoint{
 			url:     url,
+			gate:    make(chan struct{}, 1),
 			handler: wrap(c.exchange, s.inner[url]),
 		})
 	}
