@@ -100,6 +100,6 @@ For a real payment, use a funded testnet signer first. Persist the payment ID an
 
 ## Project status
 
-evmkit is in pre-release development. The [implementation status](docs/status.md) lists current limitations and the remaining release gates.
+evmkit is a pre-1.0 project. Download CLI binaries and verification files from [GitHub releases](https://github.com/bpradana/evmkit/releases). The [implementation status](docs/status.md) tracks current limitations and remaining milestones.
 
 Contributions are welcome. [Contribution guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [MIT license](LICENSE)

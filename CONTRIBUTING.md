@@ -17,3 +17,9 @@ To run only the example tests in your evmkit checkout, use `go test ./docs/examp
 ## Maintain native ABI bindings
 
 Edit the native binding templates to change the emitted Go layout. The [file template](cmd/evmkit/templates/bindings.go.tmpl) defines the package, imports, and binding interfaces. The [member templates](cmd/evmkit/templates/members.go.tmpl) define methods, events, typed errors, and deployment. The [ABI model](cmd/evmkit/native.go) resolves names, types, and ordering before rendering. Keep the output deterministic so `evmkit gen --check` can detect stale bindings.
+
+## Publish a release
+
+Add a changelog section such as `## v0.1.0`. After merging the release changes to `main`, push a matching version tag. The [release workflow](.github/workflows/release.yml) runs the race suite, builds both CLI commands for Linux, macOS, and Windows on amd64 and arm64, and publishes the archives and SPDX SBOMs. It signs the checksum manifest through GitHub artifact attestations. Use the release run to monitor the build and publication.
+
+Download `SHA256SUMS` and the archive you want from the release. Verify the manifest with `gh attestation verify SHA256SUMS --repo bpradana/evmkit`. On systems with GNU Coreutils, check the files you downloaded with `sha256sum --check --ignore-missing SHA256SUMS`.
