@@ -13,3 +13,7 @@ Do not include private keys, provider credentials, or signed transaction bytes i
 The SQLite integration test runs when CGO is enabled. Set `EVM_TEST_REDIS` to a disposable Redis 7.2 or newer instance with AOF enabled to exercise the Redis adapter tests. The read-only testnet smoke checks use `EVM_TEST_RPC` and `EVM_TEST_CHAIN_ID`.
 
 To run only the example tests in your evmkit checkout, use `go test ./docs/examples/...`. Readers working in their own Go modules can follow the [published example instructions](docs/examples/README.md).
+
+## Maintain native ABI bindings
+
+Edit the native binding templates to change the emitted Go layout. The [file template](cmd/evmkit/templates/bindings.go.tmpl) defines the package, imports, and binding interfaces. The [member templates](cmd/evmkit/templates/members.go.tmpl) define methods, events, typed errors, and deployment. The [ABI model](cmd/evmkit/native.go) resolves names, types, and ordering before rendering. Keep the output deterministic so `evmkit gen --check` can detect stale bindings.

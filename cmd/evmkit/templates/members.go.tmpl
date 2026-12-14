@@ -1,0 +1,67 @@
+{{define "params" -}}
+{{range .}}, {{.Name}} {{.Type}}{{end}}
+{{- end}}
+
+{{define "arguments" -}}
+[]any{ {{- range $i, $p := .}}{{if $i}}, {{end}}{{$p.Name}}{{end}} }
+{{- end}}
+
+{{define "fields" -}}
+{{range .}}	{{.Name}} {{.Type}}
+{{end}}{{- end}}
+
+{{define "signature" -}}
+{{.Name}}(ctx context.Context{{template "params" .Params}}{{if .ReadOnly}}, at ...evmkit.BlockRef) ({{.ReturnType}}, error){{else}}{{if .Payable}}, value *big.Int{{end}}, opts ...evmkit.TxOption) *evmkit.Pending{{end}}
+{{- end}}
+
+{{define "method"}}
+{{if .ResultFields}}// {{.ReturnType}} contains the outputs of {{.Signature}}.
+type {{.ReturnType}} struct {
+{{template "fields" .ResultFields}}}
+
+{{end}}// {{.Name}} calls {{.Signature}}.
+{{if .ReadOnly}}func (r *Reader) {{template "signature" .}} {
+	var block evmkit.BlockRef = evmkit.Latest
+	if len(at) > 0 {
+		block = at[0]
+	}
+	return contract.CallAt[{{.ReturnType}}](ctx, r.c, block, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}...)
+}
+{{else}}func (w *Writer) {{template "signature" .}} {
+{{if .Payable}}	return contract.WriteValue(ctx, w.c, w.w, value, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}, opts...)
+{{else}}	return contract.Write(ctx, w.c, w.w, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}, opts...)
+{{end}}}
+{{end}}{{end}}
+
+{{define "event"}}
+// {{.Name}}Event contains the decoded fields of {{.Signature}}.
+type {{.Name}}Event struct {
+{{template "fields" .Fields}}}
+
+// {{.Name}}Events filters {{.Signature}} by indexed topic alternatives.
+func (r *Reader) {{.Name}}Events(ctx context.Context, topics ...[]common.Hash) (*contract.EventStream[{{.Name}}Event], error) {
+	return contract.Events[{{.Name}}Event](ctx, r.c, {{printf "%q" .ABIName}}, topics...)
+}
+{{end}}
+
+{{define "error"}}
+// {{.Name}} decodes {{.Signature}}.
+type {{.Name}} struct {
+{{template "fields" .Fields}}}
+
+// Error reports the Solidity error signature.
+func (*{{.Name}}) Error() string {
+	return {{printf "%q" .Signature}}
+}
+{{end}}
+
+{{define "deploy"}}
+// Deploy sends the constructor transaction and derives its address.
+func Deploy(ctx context.Context, wallet *evmkit.Wallet{{template "params" .Params}}, opts ...evmkit.TxOption) (*Writer, *evmkit.Pending, error) {
+	pending, err := contract.Deploy(ctx, wallet, abiJSON, {{printf "%q" .Bytecode}}, {{template "arguments" .Params}}, opts...)
+	if err != nil {
+		return nil, pending, err
+	}
+	return New(wallet.Client(), crypto.CreateAddress(wallet.Address(), pending.Nonce())).WithWallet(wallet), pending, nil
+}
+{{end}}
