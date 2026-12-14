@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.2
+
+- Preserve ABI input names in native Go method and constructor signatures. Generate stable fallback names for unnamed inputs and resolve Go naming conflicts.
+- Generate offline ABI and selector tests in `bindings_test.go` for native and go-ethereum bindings. Check generated tests with `gen --check` and preserve existing handwritten tests.
+
 ## v0.1.1
 
 - Reuse nonces from rolled-back SQL preparations and keep keyed pool retries on their journaled signer when membership changes.

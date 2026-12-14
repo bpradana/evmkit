@@ -1,0 +1,42 @@
+{{.Header}}
+package {{.Package}}
+
+import (
+{{if .Methods}}	"encoding/hex"
+{{end}}{{if not .Geth}}	"strings"
+{{end}}	"testing"
+{{if not .Geth}}
+	"github.com/bpradana/evmkit/contract"
+{{end}})
+
+{{if not .Geth}}var (
+	_ ReaderAPI = (*Reader)(nil)
+	_ WriterAPI = (*Writer)(nil)
+)
+
+{{end}}func TestGeneratedBindingABI(t *testing.T) {
+{{if .Geth}}	spec, err := {{.Type}}MetaData.GetAbi()
+{{else}}	spec, err := contract.ParseABI(strings.NewReader(abiJSON))
+{{end}}	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(spec.Methods) != {{len .Methods}} {
+		t.Fatalf("ABI has %d methods, want {{len .Methods}}", len(spec.Methods))
+	}
+{{if .Methods}}
+	for _, want := range []struct {
+		name string
+		selector string
+	}{
+{{range .Methods}}		{
+			name: {{printf "%q" .Name}},
+			selector: {{printf "%q" .Selector}},
+		},
+{{end}}	} {
+		got, ok := spec.Methods[want.name]
+		if !ok || hex.EncodeToString(got.ID) != want.selector {
+			t.Errorf("ABI method %s has selector %x, want %s", want.name, got.ID, want.selector)
+		}
+	}
+{{end}}}

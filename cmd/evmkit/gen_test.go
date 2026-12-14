@@ -48,6 +48,87 @@ func TestGeneratorWritesStableBindingsAndDetectsStaleOutput(t *testing.T) {
 	}
 }
 
+func TestGeneratorWritesAndChecksCompanionTests(t *testing.T) {
+	for _, geth := range []bool{false, true} {
+		name := "native"
+		if geth {
+			name = "geth"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			source := filepath.Join(dir, "Counter.json")
+			dest := filepath.Join(dir, "out")
+
+			const abi = `[{"type":"function","name":"increment","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]`
+			if err := os.WriteFile(source, []byte(abi), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			args := []string{"gen", "--abi", source, "--pkg", "counter", "--out", dest}
+			if geth {
+				args = append(args, "--geth")
+			}
+
+			if err := run(t.Context(), args); err != nil {
+				t.Fatal(err)
+			}
+
+			file := filepath.Join(dest, "bindings_test.go")
+
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, want := range []string{bindingTestHeader, "TestGeneratedBindingABI", `"increment"`, `"d09de08a"`} {
+				if !strings.Contains(string(data), want) {
+					t.Errorf("generated test is missing %q", want)
+				}
+			}
+
+			if geth && !strings.Contains(string(data), "CounterMetaData.GetAbi()") {
+				t.Fatal("missing check of the geth binding's ABI")
+			}
+
+			if err := run(t.Context(), append(args, "--check")); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := run(t.Context(), append(args, "--check")); err == nil || !strings.Contains(err.Error(), "bindings_test.go is stale") {
+				t.Fatalf("check error for missing generated test = %v", err)
+			}
+
+			if err := run(t.Context(), args); err != nil {
+				t.Fatal(err)
+			}
+
+			regenerated, err := os.ReadFile(file)
+			if err != nil || string(regenerated) != string(data) {
+				t.Fatalf("regenerated test differs: %v", err)
+			}
+
+			const custom = "package counter\n\n// handwritten test\n"
+			if err := os.WriteFile(file, []byte(custom), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := run(t.Context(), args); err != nil {
+				t.Fatal(err)
+			}
+
+			actual, err := os.ReadFile(file)
+			if err != nil || string(actual) != custom {
+				t.Fatalf("handwritten test changed: %q, %v", actual, err)
+			}
+		})
+	}
+}
+
 func TestArtifactRecognizesABIAndBytecodeEncodings(t *testing.T) {
 	for _, tc := range []struct {
 		source string

@@ -36,7 +36,11 @@ evmkit gen --abi ./out/Vault.sol/Vault.json --pkg vault --out ./bindings/vault
 evmkit gen --abi ./out/Vault.sol/Vault.json --pkg vault --out ./bindings/vault --check
 ```
 
-`--abi` accepts a JSON ABI, a compiled artifact, or a Solidity source accepted by the installed `solc`. `--pkg` is the generated package name, and `--out` is the destination directory. The file is named `bindings.go`. The generator emits evmkit bindings by default. Use `--geth --type Vault` for standard go-ethereum bindings. `--watch` regenerates after input changes. `--check` exits unsuccessfully when the existing output differs.
+`--abi` accepts a JSON ABI, a compiled artifact, or a Solidity source accepted by the installed `solc`. `--pkg` is the generated package name, and `--out` is the destination directory. The generator emits evmkit bindings by default. Use `--geth --type Vault` for standard go-ethereum bindings.
+
+The generator writes `bindings.go` and an offline ABI and selector test in `bindings_test.go`. Run `go test ./bindings/vault` to run that test. Add separate tests for behavior such as access control or state transitions. If the destination already has a handwritten `bindings_test.go`, the generator keeps that file. `--watch` regenerates after input changes. `--check` checks the generated files for missing or stale output.
+
+Native bindings use the input names from the ABI in Go method and constructor signatures. Unnamed inputs and names that are invalid Go identifiers get positional names such as `arg0`. The generator adds numeric suffixes to resolve conflicts with other inputs or generated parameters. For a proxy deployment, generate from the implementation ABI and bind the generated package to the proxy address.
 
 ## Inspect a transaction
 

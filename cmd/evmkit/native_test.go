@@ -75,7 +75,7 @@ func TestNativeGeneratorSelectsImportsForRenderedTypes(t *testing.T) {
 			abi:      `[{"type":"constructor","inputs":[{"name":"items","type":"tuple[]","components":[{"name":"amount","type":"uint256"}]}]}]`,
 			bytecode: "60006000f3",
 			imports:  []string{"context", "math/big", "github.com/ethereum/go-ethereum/crypto"},
-			want:     "arg0 []struct",
+			want:     "items []struct",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,5 +114,88 @@ func TestNativeGeneratorSelectsImportsForRenderedTypes(t *testing.T) {
 				t.Errorf("missing generated code %q", tc.want)
 			}
 		})
+	}
+}
+
+func TestNativeGeneratorPreservesABIInputNames(t *testing.T) {
+	const source = `[
+		{
+			"type": "function",
+			"name": "recordNotificationFailure",
+			"stateMutability": "nonpayable",
+			"inputs": [
+				{"name":"deliveryId","type":"bytes32"},
+				{"name":"evidenceHash","type":"bytes32"},
+				{"name":"occurredAt","type":"uint64"},
+				{"name":"terminal","type":"bool"}
+			],
+			"outputs": []
+		}
+	]`
+
+	got, err := nativeBinding("erds", source, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signature := "RecordNotificationFailure(ctx context.Context, deliveryId [32]uint8, evidenceHash [32]uint8, occurredAt uint64, terminal bool, opts ...evmkit.TxOption)"
+	if strings.Count(got, signature) != 2 {
+		t.Fatalf("expected ABI names in the interface and implementation:\n%s", got)
+	}
+
+	if !strings.Contains(got, `"recordNotificationFailure", []any{deliveryId, evidenceHash, occurredAt, terminal}, opts...`) {
+		t.Fatal("generated write must keep argument names in ABI order")
+	}
+}
+
+func TestNativeGeneratorResolvesInputNameConflicts(t *testing.T) {
+	const source = `[
+		{"type":"constructor","inputs":[{"name":"wallet","type":"address"},{"name":"pending","type":"bool"}]},
+		{
+			"type":"function",
+			"name":"read",
+			"stateMutability":"view",
+			"inputs":[
+				{"name":"context","type":"bool"},
+				{"name":"at","type":"uint64"},
+				{"name":"block","type":"uint64"},
+				{"name":"uint8","type":"uint64"}
+			],
+			"outputs":[{"name":"","type":"uint8"}]
+		},
+		{
+			"type":"function",
+			"name":"pay",
+			"stateMutability":"payable",
+			"inputs":[
+				{"name":"","type":"uint64"},
+				{"name":"arg0","type":"uint64"},
+				{"name":"value","type":"uint64"},
+				{"name":"opts","type":"uint64"},
+				{"name":"type","type":"uint64"},
+				{"name":"same","type":"uint64"},
+				{"name":"same","type":"uint64"},
+				{"name":"same2","type":"uint64"},
+				{"name":"_","type":"uint64"},
+				{"name":"bad-name","type":"uint64"}
+			],
+			"outputs":[]
+		}
+	]`
+
+	got, err := nativeBinding("fixtures", source, "60006000f3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"Deploy(ctx context.Context, wallet *evmkit.Wallet, wallet2 [20]uint8, pending2 bool, opts ...evmkit.TxOption)",
+		"Read(ctx context.Context, context bool, at2 uint64, block2 uint64, uint82 uint64, at ...evmkit.BlockRef)",
+		"Pay(ctx context.Context, arg02 uint64, arg0 uint64, value2 uint64, opts2 uint64, arg4 uint64, same uint64, same3 uint64, same2 uint64, arg8 uint64, arg9 uint64, value *big.Int, opts ...evmkit.TxOption)",
+		"[]any{arg02, arg0, value2, opts2, arg4, same, same3, same2, arg8, arg9}",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing generated fragment %q", want)
+		}
 	}
 }

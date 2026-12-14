@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"unicode"
 
 	"github.com/bpradana/evmkit/contract"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -72,7 +73,7 @@ func nativeBinding(pkg, source, bytecode string) (string, error) {
 
 	data := describeBinding(pkg, source, bytecode, spec)
 
-	tmpl, err := template.ParseFS(bindingTemplates, "templates/*.go.tmpl")
+	tmpl, err := template.ParseFS(bindingTemplates, "templates/bindings.go.tmpl", "templates/members.go.tmpl")
 	if err != nil {
 		return "", fmt.Errorf("parse binding templates: %w", err)
 	}
@@ -127,7 +128,10 @@ func describeBinding(pkg, source, bytecode string, spec abi.ABI) bindingData {
 	if bytecode != "" {
 		data.Deployment = &bindingDeployment{
 			Bytecode: bytecode,
-			Params:   types.params(spec.Constructor.Inputs),
+			Params: types.params(spec.Constructor.Inputs,
+				"ctx", "wallet", "opts", "pending", "err",
+				"abiJSON", "contract", "evmkit", "crypto", "New", "nil", "any",
+			),
 		}
 	}
 
@@ -173,13 +177,16 @@ func (types *bindingTypes) methods(spec abi.ABI) []bindingMethod {
 			Name:      unique(name, used),
 			ABIName:   m.Name,
 			Signature: m.Sig,
-			Params:    types.params(m.Inputs),
 			ReadOnly:  m.IsConstant(),
 			Payable:   m.IsPayable(),
 		}
 
+		reserved := []string{"ctx", "contract", "evmkit", "any"}
+
 		switch {
 		case method.ReadOnly:
+			reserved = append(reserved, "r", "at", "block", "len")
+
 			switch len(m.Outputs) {
 			case 0:
 				method.ReturnType = "struct{}"
@@ -189,10 +196,20 @@ func (types *bindingTypes) methods(spec abi.ABI) []bindingMethod {
 				method.ReturnType = method.Name + "Result"
 				method.ResultFields = types.fields(m.Outputs)
 			}
+
+			// The method body refers to the return type as a type argument.
+			reserved = append(reserved, strings.FieldsFunc(method.ReturnType, func(r rune) bool {
+				return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+			})...)
 		case method.Payable:
 			types.usesBigInt = true
+
+			reserved = append(reserved, "w", "value", "opts")
+		default:
+			reserved = append(reserved, "w", "opts")
 		}
 
+		method.Params = types.params(m.Inputs, reserved...)
 		result = append(result, method)
 	}
 
@@ -276,13 +293,34 @@ func (types *bindingTypes) goType(t reflect.Type) string {
 	}
 }
 
-func (types *bindingTypes) params(args abi.Arguments) []bindingField {
+func (types *bindingTypes) params(args abi.Arguments, reserved ...string) []bindingField {
+	used := make(map[string]bool, len(args)+len(reserved))
+	for _, name := range reserved {
+		used[name] = true
+	}
+
 	fields := make([]bindingField, len(args))
 	for i, arg := range args {
-		fields[i] = bindingField{
-			Name: fmt.Sprintf("arg%d", i),
-			Type: types.valueType(arg.Type, false),
+		fields[i].Type = types.valueType(arg.Type, false)
+
+		if token.IsIdentifier(arg.Name) && arg.Name != "_" && !used[arg.Name] {
+			fields[i].Name = arg.Name
+			used[arg.Name] = true
 		}
+	}
+
+	// Claim usable ABI names before allocating fallback names and suffixes.
+	for i, arg := range args {
+		if fields[i].Name != "" {
+			continue
+		}
+
+		name := arg.Name
+		if !token.IsIdentifier(name) || name == "_" {
+			name = fmt.Sprintf("arg%d", i)
+		}
+
+		fields[i].Name = unique(name, used)
 	}
 
 	return fields
