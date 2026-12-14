@@ -38,7 +38,7 @@ func txCall(from common.Address, tx Tx, deploy bool) Call {
 	return call
 }
 
-func payloadID(tx Tx, deploy bool) (common.Hash, error) {
+func payloadID(tx Tx, deploy bool, delegate *common.Address) (common.Hash, error) {
 	value := tx.Value
 	if value == nil {
 		value = new(big.Int)
@@ -50,6 +50,10 @@ func payloadID(tx Tx, deploy bool) (common.Hash, error) {
 	}
 
 	fields := []any{to, value, tx.Data, tx.AccessList}
+	if delegate != nil {
+		fields = append(fields, "self-sponsored delegation", *delegate)
+	}
+
 	if tx.AuthorizationList != nil {
 		fields = append(fields, uint8(types.SetCodeTxType), tx.AuthorizationList)
 	}

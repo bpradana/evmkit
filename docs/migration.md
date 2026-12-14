@@ -12,16 +12,19 @@ Change the RPC constructor first. Addresses, hashes, and ABI types are shared wi
 
 Pass `*evmkit.Client` where a binding accepts `bind.ContractBackend` or `bind.DeployBackend`.
 
+<!-- go:check (ctx context.Context, wallet *evmkit.Wallet, binding *bind.BoundContract, amount *big.Int) error -->
 ```go
-binding, err := vault.NewVault(vaultAddress, client)
-if err != nil {
-	return err
-}
-
 opts := evmkit.TransactOpts(wallet)
 opts.Context = ctx
 
-tx, err := binding.Deposit(opts, amount)
+tx, err := binding.Transact(opts, "deposit", amount)
+if err != nil {
+ return err
+}
+
+fmt.Println(tx.Hash())
+
+return nil
 ```
 
 `TransactOpts` adapts the signer. For wallet-controlled nonce allocation and preflight checks, encode the call and send it through `Wallet.Send`. A direct `Eth()` connection in live mode bypasses evmkit middleware and routing.

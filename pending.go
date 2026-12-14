@@ -473,12 +473,13 @@ func (p *Pending) Resolve(ctx context.Context) (Outcome, error) {
 type bumpOptions struct {
 	percent float64
 	maxFee  *big.Int
+	all     bool
 }
 
 // BumpOption configures a replacement transaction.
 type BumpOption func(*bumpOptions)
 
-// BumpPercent sets the replacement increase. Values below 12.5 are raised to 12.5.
+// BumpPercent sets the replacement increase. The minimum is 12.5%; blob transactions require 100%.
 func BumpPercent(n float64) BumpOption {
 	return func(o *bumpOptions) {
 		o.percent = n
@@ -486,6 +487,7 @@ func BumpPercent(n float64) BumpOption {
 }
 
 // BumpMaxFee sets an additional ceiling for a replacement, in wei per gas.
+// The same ceiling applies per unit of blob gas.
 func BumpMaxFee(n *big.Int) BumpOption {
 	return func(o *bumpOptions) {
 		o.maxFee = n
@@ -575,11 +577,16 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 	}
 
 	original := base.tx
-	if original.Type() > types.DynamicFeeTxType {
+	if original.Type() > types.SetCodeTxType {
 		return nil, ErrUnsupportedReplacement
 	}
 
-	step := int64(math.Ceil(max(12.5, o.percent) * 100))
+	minimum := 12.5
+	if original.Type() == types.BlobTxType {
+		minimum = 100
+	}
+
+	step := int64(math.Ceil(max(minimum, o.percent) * 100))
 	bump := func(n *big.Int) *big.Int {
 		raised := new(big.Int).Mul(n, big.NewInt(10000+step))
 		raised.Add(raised, big.NewInt(9999)).Div(raised, big.NewInt(10000))
@@ -595,7 +602,7 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 		MaxFee:         bump(original.GasFeeCap()),
 		MaxPriorityFee: bump(original.GasTipCap()),
 	}
-	if original.Type() == types.DynamicFeeTxType {
+	if original.Type() >= types.DynamicFeeTxType {
 		header, err := w.c.HeaderByNumber(ctx, nil)
 		if err != nil {
 			return nil, err
@@ -639,17 +646,31 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 
 	to := original.To()
 	tx := Tx{
-		Value:      original.Value(),
-		Data:       original.Data(),
-		Gas:        original.Gas(),
-		AccessList: original.AccessList(),
+		Value:             original.Value(),
+		Data:              original.Data(),
+		Gas:               original.Gas(),
+		AccessList:        original.AccessList(),
+		AuthorizationList: original.SetCodeAuthorizations(),
+		BlobSidecar:       original.BlobTxSidecar(),
 	}
 
 	if cancel {
 		from := p.entry.From
 		to = &from
 		tx = Tx{
-			Gas: 21_000,
+			Gas:         21_000,
+			BlobSidecar: tx.BlobSidecar,
+		}
+	}
+
+	if original.Type() == types.BlobTxType {
+		tx.MaxFeePerBlobGas = bump(original.BlobGasFeeCap())
+		if tx.MaxFeePerBlobGas.BitLen() > 256 || o.maxFee != nil && tx.MaxFeePerBlobGas.Cmp(o.maxFee) > 0 {
+			return nil, ErrMaxFeeExceeded
+		}
+
+		if err := w.c.checkFeeCap(tx.MaxFeePerBlobGas); err != nil {
+			return nil, err
 		}
 	}
 
@@ -674,7 +695,7 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 		entry: entry,
 	}
 	if err = w.persist(ctx, state, entry, true); err == nil {
-		err = w.broadcast(ctx, next, false)
+		err = w.broadcast(ctx, next, o.all)
 	}
 
 	next.err = err

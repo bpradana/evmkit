@@ -18,6 +18,8 @@ github.com/bits-and-blooms/bitset v1.20.0 h1:2F+rfL86jE2d/bmw7OhqUg2Sj/1rURkBn3M
 github.com/bits-and-blooms/bitset v1.20.0/go.mod h1:7hO7Gc7Pp1vODcmWvKMRA9BNmbv6a/7QIWpPxHddWR8=
 github.com/bpradana/evmkit v0.3.0 h1:Sh93RTlNj0RK7rOXgxjbLVrr8tLPxSKsxP629fXBMu8=
 github.com/bpradana/evmkit v0.3.0/go.mod h1:FMMTSTG6fmQGXbjtlWMIj7z2IpK1Y5LLIm2sIPI+Bm4=
+github.com/bpradana/evmkit v0.3.1 h1:R6TzDHqK5Jgq0kPMAKp/pPWE9MuyIbP9xfGR1Lejo+4=
+github.com/bpradana/evmkit v0.3.1/go.mod h1:FMMTSTG6fmQGXbjtlWMIj7z2IpK1Y5LLIm2sIPI+Bm4=
 github.com/bpradana/evmkit/journal/redis v0.2.0 h1:t2u199G8iHvx3gJdzSgF7Wx11F+DRpbAKhcAXT5Dip4=
 github.com/bpradana/evmkit/journal/redis v0.2.0/go.mod h1:ZNM1Su7KiuTmPcZX5z3P1cIGwOmCMl250Mo+RqtiShs=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=

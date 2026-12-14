@@ -14,6 +14,7 @@ For ERC-20 transfers, `tokens.TransferFilter` accepts `From` and `To` address li
 
 evmkit pages log queries, reduces the range when a provider reports too many results, and yields logs in block and log-index order.
 
+<!-- go:check (ctx context.Context, token *tokens.ERC20Reader, recipient common.Address, fromBlock, toBlock uint64) error -->
 ```go
 stream := token.Transfers(ctx, tokens.TransferFilter{
 	To: []common.Address{recipient},
@@ -26,6 +27,8 @@ for transfer, err := range stream.Between(fromBlock, evmkit.AtBlock(toBlock)) {
 
 	fmt.Println(transfer.Raw.BlockNumber, transfer.Value)
 }
+
+return nil
 ```
 
 `transfer.Value` is in raw token units. Use the token reader to format it for display. [Runnable event history](examples/events/main.go)

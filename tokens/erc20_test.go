@@ -1,12 +1,14 @@
 package tokens
 
 import (
+	"errors"
 	"math/big"
 	"testing"
 
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/chains"
 	"github.com/bpradana/evmkit/evmtest"
+	"github.com/bpradana/evmkit/units"
 	"github.com/ethereum/go-ethereum/common"
 )
 
@@ -93,5 +95,58 @@ func TestAddBalanceOfReturnsTypedResult(t *testing.T) {
 	balance, err := value.Get(results)
 	if err != nil || balance.Int64() != 42 {
 		t.Fatalf("balance = %v, %v", balance, err)
+	}
+}
+
+func TestTransferAmountVerifiesAssetBeforeSigning(t *testing.T) {
+	client, signer := dryRunTokenSigner(t)
+	address := common.HexToAddress("0x1234")
+	reader := ERC20(client, address)
+	reader.decimals, reader.cached = 6, true
+	writer := reader.WithWallet(client.WithSigner(signer))
+	recipient := common.HexToAddress("0x5678")
+
+	amount, err := units.ParseAmount("1.5", units.Token{
+		Address:  address,
+		ChainID:  client.ChainID(),
+		Decimals: 6,
+		Symbol:   "USDC",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pending := writer.TransferAmount(t.Context(), recipient, amount)
+	assertTokenTx(t, signer, pending, address, new(big.Int), "transfer(address,uint256)",
+		addressWord(recipient), uintWord(big.NewInt(1_500_000)),
+	)
+
+	previous := signer.latest
+
+	for _, invalid := range []units.Amount{
+		{
+			Token:    recipient,
+			ChainID:  client.ChainID(),
+			Decimals: 6,
+			Symbol:   "USDC",
+		},
+		{
+			Token:    address,
+			ChainID:  client.ChainID() + 1,
+			Decimals: 6,
+		},
+		{
+			Token:    address,
+			ChainID:  client.ChainID(),
+			Decimals: 18,
+		},
+	} {
+		if err := writer.TransferAmount(t.Context(), recipient, invalid).Err(); !errors.Is(err, units.ErrIncompatibleAmount) {
+			t.Fatalf("mismatched asset returned %v", err)
+		}
+	}
+
+	if signer.latest != previous {
+		t.Fatal("an incompatible amount reached the signer")
 	}
 }

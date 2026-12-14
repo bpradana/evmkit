@@ -64,6 +64,7 @@ An RPC list can contain HTTP or WebSocket URLs. Set `WithWebSocket` or `EVM_WS` 
 
 Attach cross-cutting behavior with `WithMiddleware`. To send provider-specific headers, attach `middleware.Header` to the matching URL with `WithEndpointMiddleware`. This avoids sending one provider’s credential to another endpoint during failover.
 
+<!-- go:check (ctx context.Context, primaryRPC, fallbackRPC, authorizationHeader string) error -->
 ```go
 client, err := evmkit.New(ctx,
 	evmkit.WithChain(chains.Base()),
@@ -79,6 +80,8 @@ if err != nil {
 defer func() {
 	_ = client.Close()
 }()
+
+return nil
 ```
 
 Set `WithLogger` to supply a structured logger. Keep endpoint strings, middleware headers, and provider response data out of application logs. Avoid using a direct `Eth()` connection for requests that depend on evmkit’s routing or middleware. [Migration guide](migration.md)

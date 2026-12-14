@@ -51,6 +51,10 @@ A successful network receipt establishes inclusion at the requested confirmation
 
 Call `Resolve` on the original pending handle to wait for finality and determine the journaled outcome. It reports `Executed` or `Cancelled` when it can establish that outcome. A returned error or an externally replaced transaction may require additional reconciliation. [Journal inspection](cli.md#inspect-or-repair-a-redis-journal)
 
+For EIP-7702, a speed-up keeps the original authorization list, and a cancellation uses an EIP-1559 self-transfer. `Delegate(address)` signs a self-sponsored authorization after the wallet reserves the outer nonce. Keyed retries reuse the operation even if the authority nonce has advanced.
+
+For EIP-4844, both replacement operations reuse the original sidecar and at least double the execution fee cap, priority fee cap, and blob fee cap. Each applicable fee ceiling still applies. A blob cancellation pays for the sidecar if mined, so compare that cost to waiting for the original attempt.
+
 ## Separate preparation from broadcast
 
 `Prepare` signs and reserves a nonce. Retain the signed bytes when you manage submission yourself. `SendRaw` accepts the prepared transaction and recognizes signed attempts with existing receipts. For an atomic application record plus SQL journal write, use `InTx(dbTx)` and commit before calling `SendRaw`. [Atomic preparation](journals.md#commit-a-signed-payment-with-application-state)

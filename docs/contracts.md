@@ -6,6 +6,7 @@ Use a built-in token wrapper for standard operations, the `contract` package for
 
 Create a reader with `tokens.ERC20(client, tokenAddress)`. The reader exposes metadata, balances, allowances, and EIP-2612 permit metadata. Balances and allowances are integers in the token’s smallest unit.
 
+<!-- go:check (ctx context.Context, client *evmkit.Client, tokenAddress, owner common.Address) error -->
 ```go
 token := tokens.ERC20(client, tokenAddress)
 
@@ -20,25 +21,30 @@ if err != nil {
 }
 
 fmt.Println(displayAmount)
+
+return nil
 ```
 
 `token.Parse(ctx, "25.50")` converts a decimal amount to raw units and rejects excess precision. `token.Format` performs the reverse conversion. Both use the contract’s `decimals()` value, which the reader caches after a successful lookup. Confirm the ABI and network if a token lacks metadata.
 
 Call `token.WithWallet(wallet)` to obtain a writer. Approval and transfer are separate operations with distinct application keys.
 
+<!-- go:check (ctx context.Context, token *tokens.ERC20Reader, wallet *evmkit.Wallet, recipient common.Address, paymentID string) error -->
 ```go
-amount, err := token.Parse(ctx, "25.50")
+amount, err := token.ParseAmount(ctx, "25.50")
 if err != nil {
 	return err
 }
 
-pending := token.WithWallet(wallet).Transfer(ctx, recipient, amount, evmkit.Key(paymentID))
+pending := token.WithWallet(wallet).TransferAmount(ctx, recipient, amount, evmkit.Key(paymentID))
 receipt, err := pending.Wait(ctx)
 if err != nil {
 	return err
 }
 
 fmt.Println(receipt.TxHash)
+
+return nil
 ```
 
 `EnsureAllowance` skips the send when the current allowance is sufficient. In that case `Wait` returns a synthetic receipt with `NoOp == true` and unset block and transaction fields. Budget the exact allowance your application needs. Integrations that explicitly require a maximum approval can use `tokens.Unlimited()`.
@@ -47,6 +53,7 @@ fmt.Println(receipt.TxHash)
 
 Some tokens, including USDT on Ethereum, require the current allowance to be zero before setting a new nonzero value. For a token with that rule, check the current allowance, explicitly approve zero if a reset is needed, and wait for settlement before submitting the new approval. Use separate durable keys for both steps and serialize changes for the same owner, token, and spender.
 
+<!-- go:check (ctx context.Context, token *tokens.ERC20Reader, wallet *evmkit.Wallet, spender common.Address, amount *big.Int, approvalID string) error -->
 ```go
 writer := token.WithWallet(wallet)
 
@@ -93,6 +100,7 @@ Each write takes a context first and accepts evmkit transaction options after th
 
 Give the vault enough allowance on the underlying token before depositing or minting. For a withdrawal or redemption on someone else’s behalf, the signer typically needs an allowance on that owner’s vault shares. Use `vault.WithWallet(wallet).Shares()` to access the ERC-20 writer for share approvals and transfers.
 
+<!-- go:check (ctx context.Context, client *evmkit.Client, wallet *evmkit.Wallet, vaultAddress, receiver common.Address, depositID string) error -->
 ```go
 vault := tokens.ERC4626(client, vaultAddress)
 
@@ -121,6 +129,7 @@ return err
 
 Use `tokens.WrappedNative(client, wrappedAddress)` with the WETH9-compatible contract for your network. Supply its address explicitly. Read balances with the usual ERC-20 methods. Call `Deposit` with the native amount to send that value to the wrapper. Call `Withdraw` with the wrapped token amount to unwrap the signer’s balance and return native currency to the signer.
 
+<!-- go:check (ctx context.Context, client *evmkit.Client, wallet *evmkit.Wallet, wrappedAddress common.Address, wrapID string) error -->
 ```go
 wrapped := tokens.WrappedNative(client, wrappedAddress).WithWallet(wallet)
 
@@ -128,6 +137,8 @@ pending := wrapped.Deposit(ctx, units.Ether("0.1"), evmkit.Key(wrapID))
 if _, err := pending.Wait(ctx); err != nil {
 	return err
 }
+
+return nil
 ```
 
 This example assumes ETH as the native currency. Use the network’s smallest native unit for `Deposit` and the wrapped contract’s units for `Withdraw`.
@@ -136,6 +147,7 @@ This example assumes ETH as the native currency. Use the network’s smallest na
 
 ERC-6909 tracks balances and allowances by token ID. Use `tokens.ERC6909(client, tokenAddress)` with the deployed multi-token contract address. Supply IDs and amounts as unsigned integers with `*big.Int`, including ID zero. `BalanceOf` and `Allowance` take an explicit ID. Per-ID approvals affect only one token ID, while `SetOperator` applies to all of the owner’s IDs.
 
+<!-- go:check (ctx context.Context, client *evmkit.Client, wallet *evmkit.Wallet, tokenAddress, owner, recipient common.Address) error -->
 ```go
 token := tokens.ERC6909(client, tokenAddress)
 id := big.NewInt(7)
@@ -157,6 +169,7 @@ Amounts are raw units for that specific ID. Use `TransferFrom` when acting on be
 
 Use `contract.FromABI` to load ABI JSON, a contract artifact containing an `abi` field, or supported human-readable signatures. Use `MustFromABI` for embedded ABI text when a parse failure should stop startup. Prefer JSON for tuples and complex events.
 
+<!-- go:check (ctx context.Context, client *evmkit.Client, contractAddress common.Address) error -->
 ```go
 registry, err := contract.FromABI(client, contractAddress,
 	"[\"function owner() view returns (address)\"]",
@@ -171,6 +184,8 @@ if err != nil {
 }
 
 fmt.Println(owner.Hex())
+
+return nil
 ```
 
 `Call` defaults to latest state. `CallAt` accepts an explicit block reference. For multiple return values, use a Go struct whose exported fields match the ABI return names. The decoder also handles positional values. A mismatched type can produce a `*evmkit.DecodeError`.

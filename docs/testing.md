@@ -10,6 +10,7 @@ Use `evmtest.New(t)` to start a local EVM in the Go test process. Each test chai
 
 ## Test a send through inclusion
 
+<!-- go:check (t *testing.T) -->
 ```go
 chain := evmtest.New(t)
 wallet := chain.Client().WithSigner(chain.Account("alice"))

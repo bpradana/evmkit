@@ -3,17 +3,46 @@ package units
 import (
 	"errors"
 	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
-// ErrIncompatibleAmount reports that two amounts have different units.
-var ErrIncompatibleAmount = errors.New("units: amount decimals or symbols differ")
+// ErrIncompatibleAmount reports that amounts have different assets or precision.
+var ErrIncompatibleAmount = errors.New("units: incompatible assets or decimals")
 
-// Amount holds an integer balance and the metadata used to display it.
-// A nil Value represents zero. Treat Value as read-only when sharing an Amount.
-type Amount struct {
-	Value    *big.Int
+// Token describes the asset and precision used to parse a decimal amount.
+// Use a zero address for native currency and supply the chain ID when known.
+type Token struct {
+	Address  common.Address
+	ChainID  uint64
 	Decimals uint8
 	Symbol   string
+}
+
+// Amount holds signed base units and the token metadata. A nil Value represents
+// zero. Treat Value as read-only when sharing an Amount.
+type Amount struct {
+	Value    *big.Int
+	Token    common.Address
+	ChainID  uint64
+	Decimals uint8
+	Symbol   string
+}
+
+// ParseAmount converts decimal text into exact base units for token.
+func ParseAmount(text string, token Token) (Amount, error) {
+	value, err := Parse(text, token.Decimals)
+	if err != nil {
+		return Amount{}, err
+	}
+
+	return Amount{
+		Value:    value,
+		Token:    token.Address,
+		ChainID:  token.ChainID,
+		Decimals: token.Decimals,
+		Symbol:   token.Symbol,
+	}, nil
 }
 
 // String formats the whole and fractional units followed by the symbol.
@@ -26,25 +55,55 @@ func (a Amount) String() string {
 	return text + " " + a.Symbol
 }
 
-// Add returns a new amount in the same units without modifying either operand.
-// A matching symbol and precision alone cannot establish contract identity.
+// Add returns a new amount without modifying either operand.
 func (a Amount) Add(b Amount) (Amount, error) {
-	if a.Decimals != b.Decimals || a.Symbol != b.Symbol {
+	if !a.compatible(b) {
 		return Amount{}, ErrIncompatibleAmount
 	}
 
-	total := new(big.Int)
-	if a.Value != nil {
-		total.Set(a.Value)
+	a.Value = new(big.Int).Add(a.value(), b.value())
+
+	return a, nil
+}
+
+// Sub subtracts b without modifying either operand. The result may be negative.
+func (a Amount) Sub(b Amount) (Amount, error) {
+	if !a.compatible(b) {
+		return Amount{}, ErrIncompatibleAmount
 	}
 
-	if b.Value != nil {
-		total.Add(total, b.Value)
+	a.Value = new(big.Int).Sub(a.value(), b.value())
+
+	return a, nil
+}
+
+// Cmp reports -1, 0, or +1 when comparing two compatible amounts.
+func (a Amount) Cmp(b Amount) (int, error) {
+	if !a.compatible(b) {
+		return 0, ErrIncompatibleAmount
 	}
 
-	return Amount{
-		Value:    total,
-		Decimals: a.Decimals,
-		Symbol:   a.Symbol,
-	}, nil
+	return a.value().Cmp(b.value()), nil
+}
+
+// IsZero reports whether the amount is zero, including an unset Value.
+func (a Amount) IsZero() bool {
+	return a.Value == nil || a.Value.Sign() == 0
+}
+
+func (a Amount) compatible(b Amount) bool {
+	if a.Token != b.Token || a.ChainID != b.ChainID || a.Decimals != b.Decimals {
+		return false
+	}
+
+	// Keep the symbol check for native amounts and legacy unbound amounts.
+	return a.Token != (common.Address{}) || a.Symbol == b.Symbol
+}
+
+func (a Amount) value() *big.Int {
+	if a.Value == nil {
+		return new(big.Int)
+	}
+
+	return a.Value
 }

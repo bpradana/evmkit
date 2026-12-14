@@ -18,6 +18,7 @@ Treat the journal as sensitive operational data. A party with the signed bytes c
 
 Import `github.com/bpradana/evmkit/journal/sql` (package `sqljournal`). Open a `*sql.DB` using your chosen driver and run `Migrate` during setup. Use the same chain preset for your RPC client and journal. Run `Migrate` when upgrading an existing store so it adds the sender and nonce index.
 
+<!-- go:check (ctx context.Context, db *sql.DB, rpcURL string) error -->
 ```go
 store := sqljournal.New(db, sqljournal.PostgreSQL, chains.Base().ID)
 
@@ -35,6 +36,8 @@ if err != nil {
 defer func() {
 	_ = client.Close()
 }()
+
+return nil
 ```
 
 The application owns the database handle. See the [SQLite integration test](../journal/sql/sql_test.go) for a working setup.
@@ -56,6 +59,7 @@ Import `github.com/bpradana/evmkit/journal/redis` (package `redisjournal`) for t
 
 Start Redis with AOF enabled and configure it without key eviction. The adapter uses `WAITAOF` to confirm local persistence before a write succeeds. Ensure your deployment supports that command and the application has permission to use it. Upgrade all writers using the same prefix together. The first open-entry or nonce lookup for an existing sender builds that sender’s Redis indexes from the existing journal. This one-time operation scans the sender’s history.
 
+<!-- go:check (ctx context.Context, redisClient *redis.Client, rpcURL string) error -->
 ```go
 store := redisjournal.New(redisClient, "billing:production", chains.Base().ID)
 
@@ -69,6 +73,8 @@ if err != nil {
 defer func() {
 	_ = client.Close()
 }()
+
+return nil
 ```
 
 Pass a constructed store with `WithJournal`. The `evmkit journal` CLI separately accepts a Redis URL through `--store` or `EVM_JOURNAL`. [CLI reference](cli.md#inspect-or-repair-a-redis-journal)

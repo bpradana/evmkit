@@ -3,7 +3,7 @@ module github.com/bpradana/evmkit/cmd/evmkit
 go 1.25.0
 
 require (
-	github.com/bpradana/evmkit v0.3.0
+	github.com/bpradana/evmkit v0.3.1
 	github.com/bpradana/evmkit/journal/redis v0.2.0
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/redis/go-redis/v9 v9.17.2

@@ -76,7 +76,7 @@ func (w *Wallet) SignPendingSetCodeAuthorization(ctx context.Context, delegate c
 
 // SendTyped sends a prepared EIP-7702 or EIP-4844 transaction through the wallet
 // pipeline. Its nonce must match the wallet's next available nonce.
-func (w *Wallet) SendTyped(ctx context.Context, tx *types.Transaction) *Pending {
+func (w *Wallet) SendTyped(ctx context.Context, tx *types.Transaction, opts ...TxOption) *Pending {
 	if w.c.cfg.Mode != "live" {
 		return Failed(ErrReadOnly)
 	}
@@ -109,11 +109,17 @@ func (w *Wallet) SendTyped(ctx context.Context, tx *types.Transaction) *Pending 
 		return Failed(ErrMissingAuthorizations)
 	}
 
-	nonce := tx.Nonce()
+	o := options(opts)
 
-	return w.submit(ctx, msg, false, true, txOptions{
-		matchNonce: &nonce,
-	})
+	nonce := tx.Nonce()
+	if o.nonce != nil && *o.nonce != nonce {
+		return Failed(ErrNonceMismatch)
+	}
+
+	o.nonce = nil
+	o.matchNonce = &nonce
+
+	return w.submit(ctx, msg, false, true, o)
 }
 
 func (w *Wallet) validateAuthorizations(auths []types.SetCodeAuthorization, nonce uint64) error {

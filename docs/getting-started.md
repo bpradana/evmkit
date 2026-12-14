@@ -18,6 +18,7 @@ Native balances are `*big.Int` values in the chain’s smallest unit. On ETH-den
 
 State reads default to the provider’s latest block. Capture one block height and reuse it when you need several balances or calls from the same point in the chain.
 
+<!-- go:check (ctx context.Context, client *evmkit.Client, address common.Address) error -->
 ```go
 height, err := client.BlockNumber(ctx)
 if err != nil {
@@ -32,6 +33,8 @@ if err != nil {
 }
 
 fmt.Println(height, units.FormatEther(balance))
+
+return nil
 ```
 
 `AtHash` selects a specific block hash. `Safe`, `Finalized`, and `PendingBlock` select RPC block tags. Tag support and historical state retention vary by provider. For reads important to settlement, choose a finalized view where the network supports it.

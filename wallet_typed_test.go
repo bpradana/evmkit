@@ -3,7 +3,9 @@ package evmkit_test
 import (
 	"context"
 	"errors"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/evmtest"
@@ -40,7 +42,7 @@ func TestTypedSetCodeTransaction(t *testing.T) {
 		AuthList:  []types.SetCodeAuthorization{auth},
 	})
 
-	pending := relayer.SendTyped(t.Context(), tx)
+	pending := relayer.SendTyped(t.Context(), tx, evmkit.Key("relay-delegation"))
 	if err := pending.Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +52,13 @@ func TestTypedSetCodeTransaction(t *testing.T) {
 	receipt, err := pending.Wait(t.Context())
 	if err != nil || receipt.Type != types.SetCodeTxType {
 		t.Fatalf("set-code receipt = %+v, %v", receipt, err)
+	}
+
+	again := relayer.SendTyped(t.Context(), tx, evmkit.Key("relay-delegation"))
+
+	originalHash, _ := pending.Hash()
+	if hash, err := again.Hash(); err != nil || hash != originalHash {
+		t.Fatalf("keyed typed retry = %s, %v, expected %s", hash, err, originalHash)
 	}
 
 	code, err := c.Code(t.Context(), authority.Address())
@@ -96,11 +105,50 @@ func TestTypedBlobTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	spedUp, err := pending.SpeedUp(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fasterHash, _ := spedUp.Hash()
+
+	before, err := c.Transaction(t.Context(), fasterHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cancelled, err := spedUp.Cancel(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	originalHash, _ := pending.Hash()
+	cancelHash, _ := cancelled.Hash()
+
+	if originalHash == fasterHash || fasterHash == cancelHash {
+		t.Fatal("replacement reused a signed hash")
+	}
+
 	chain.Mine(1)
 
 	receipt, err := pending.Wait(t.Context())
-	if err != nil || receipt.Type != types.BlobTxType || receipt.BlobGasUsed == 0 {
-		t.Fatalf("blob receipt = %+v, %v", receipt, err)
+	if !errors.Is(err, evmkit.ErrReplaced) || receipt == nil || receipt.TxHash != cancelHash || receipt.Type != types.BlobTxType || receipt.BlobGasUsed == 0 {
+		t.Fatalf("blob cancellation receipt = %v, %v", receipt, err)
+	}
+
+	after, err := c.Transaction(t.Context(), cancelHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, pair := range [][2]*big.Int{
+		{before.Transaction.GasTipCap(), after.Transaction.GasTipCap()},
+		{before.Transaction.GasFeeCap(), after.Transaction.GasFeeCap()},
+		{before.Transaction.BlobGasFeeCap(), after.Transaction.BlobGasFeeCap()},
+	} {
+		if pair[1].Cmp(new(big.Int).Lsh(pair[0], 1)) < 0 {
+			t.Fatalf("replacement fee %s did not double %s", pair[1], pair[0])
+		}
 	}
 }
 
@@ -169,5 +217,130 @@ func TestSendAllocatesSetCodeNonceAndChecksAuthorization(t *testing.T) {
 	})
 	if err := next.Err(); err != nil || next.Nonce() != 2 {
 		t.Fatalf("follow-up nonce = %d, %v", next.Nonce(), err)
+	}
+}
+
+func TestDelegateUsesReservedNonceAndStableKey(t *testing.T) {
+	chain := evmtest.New(t)
+	c := chain.Client()
+	wallet := c.WithSigner(chain.Account("alice"))
+	delegate := chain.Account("bob").Address()
+	tx := evmkit.Tx{
+		To: wallet.Address(),
+	}
+
+	first, err := wallet.Prepare(t.Context(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nodeNonce, err := c.Nonce(t.Context(), wallet.Address())
+	if err != nil || nodeNonce != first.Nonce() {
+		t.Fatalf("node nonce after prepare = %d, %v", nodeNonce, err)
+	}
+
+	opts := []evmkit.TxOption{evmkit.Delegate(delegate), evmkit.Key("delegate")}
+
+	second, err := wallet.Prepare(t.Context(), tx, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	auth := second.SetCodeAuthorizations()
+	if second.Nonce() != first.Nonce()+1 || len(auth) != 1 || auth[0].Nonce != second.Nonce()+1 || auth[0].Address != delegate {
+		t.Fatalf("reserved nonce = %d, authorization = %+v", second.Nonce(), auth)
+	}
+
+	again, err := wallet.Prepare(t.Context(), tx, opts...)
+	if err != nil || again.Hash() != second.Hash() {
+		t.Fatalf("keyed delegation retry = %v, %v", again, err)
+	}
+
+	if _, err := wallet.Prepare(t.Context(), tx, evmkit.Key("delegate"), evmkit.Delegate(common.Address{})); !errors.Is(err, evmkit.ErrKeyReused) {
+		t.Fatalf("changed delegation returned %v", err)
+	}
+}
+
+func TestSetCodeSpeedUpAndDynamicFeeCancellation(t *testing.T) {
+	chain := evmtest.New(t)
+	c := chain.Client()
+	wallet := c.WithSigner(chain.Account("alice"))
+	delegate := chain.Account("bob").Address()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	pending := wallet.Send(ctx, evmkit.Tx{
+		To: wallet.Address(),
+	}, evmkit.Delegate(delegate), evmkit.Key("delegate-then-cancel"))
+	if err := pending.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	faster, err := pending.SpeedUp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fasterHash, _ := faster.Hash()
+
+	info, err := c.Transaction(ctx, fasterHash)
+	if err != nil || info.Transaction.Type() != types.SetCodeTxType || len(info.Transaction.SetCodeAuthorizations()) != 1 {
+		t.Fatalf("sped-up authorization = %v, %v", info, err)
+	}
+
+	cancelled, err := faster.Cancel(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cancelHash, _ := cancelled.Hash()
+
+	chain.Mine(1)
+
+	receipt, err := pending.Wait(ctx)
+	if !errors.Is(err, evmkit.ErrReplaced) || receipt == nil || receipt.TxHash != cancelHash || receipt.Type != types.DynamicFeeTxType {
+		t.Fatalf("cancellation = %v, %v", receipt, err)
+	}
+
+	code, err := c.Code(ctx, wallet.Address())
+	if err != nil || len(code) != 0 {
+		t.Fatalf("cancelled authorization changed code: %x, %v", code, err)
+	}
+}
+
+func TestWalletAutomaticallyBumpsUnderpricedSetCode(t *testing.T) {
+	var broadcasts int
+
+	rejectFirst := func(next evmkit.Handler) evmkit.Handler {
+		return func(ctx context.Context, request *evmkit.Request) (*evmkit.Response, error) {
+			if request.Method == "eth_sendRawTransaction" {
+				broadcasts++
+				if broadcasts == 1 {
+					return nil, evmkit.ErrUnderpriced
+				}
+			}
+
+			return next(ctx, request)
+		}
+	}
+
+	chain := evmtest.New(t, evmkit.WithMiddleware(rejectFirst), evmkit.WithFeeBump(20, 1))
+	c := chain.Client()
+	wallet := c.WithSigner(chain.Account("alice"))
+	delegate := chain.Account("bob").Address()
+
+	pending := wallet.Send(t.Context(), evmkit.Tx{
+		To: wallet.Address(),
+	}, evmkit.Delegate(delegate), evmkit.Key("automatic-bump"))
+	if err := pending.Err(); err != nil || broadcasts != 2 {
+		t.Fatalf("submission after %d broadcasts = %v", broadcasts, err)
+	}
+
+	chain.Mine(1)
+
+	receipt, err := pending.Wait(t.Context())
+	if err != nil || receipt.Type != types.SetCodeTxType {
+		t.Fatalf("replacement receipt = %v, %v", receipt, err)
 	}
 }

@@ -4,6 +4,7 @@
 
 Use `Client.CallWithOverrides` for an `eth_call` with temporary account or block state. `CallOverrides.State` is keyed by account address and accepts go-ethereum's `OverrideAccount`. Use `StateDiff` to replace individual slots and `State` to replace the whole storage map.
 
+<!-- go:check (ctx context.Context, client *evmkit.Client, call evmkit.Call, sender common.Address) error -->
 ```go
 data, err := client.CallWithOverrides(ctx, call, evmkit.CallOverrides{
 	State: evmkit.StateOverrides{
@@ -12,6 +13,13 @@ data, err := client.CallWithOverrides(ctx, call, evmkit.CallOverrides{
 		},
 	},
 }, evmkit.Latest)
+if err != nil {
+ return err
+}
+
+fmt.Printf("%x\n", data)
+
+return nil
 ```
 
 `Client.SimulateV1` runs batches of sequential calls in simulated blocks. `Wallet.SimulateWithOverrides` returns the output and measured gas use of one transaction. These methods require an RPC that supports the corresponding override and simulation requests. The simulation never commits state.
@@ -20,6 +28,7 @@ data, err := client.CallWithOverrides(ctx, call, evmkit.CallOverrides{
 
 Install Foundry Anvil and configure an upstream RPC that can serve historical state when a fork block is supplied.
 
+<!-- go:check (t *testing.T) -->
 ```go
 forkBlock := uint64(22_000_000)
 node := evmtest.NewAnvil(t, evmtest.AnvilConfig{
@@ -28,6 +37,7 @@ node := evmtest.NewAnvil(t, evmtest.AnvilConfig{
 })
 
 client := node.Client()
+t.Log(client.ChainID())
 ```
 
 Use `Impersonate` and `StopImpersonating` for node-signed `eth_sendTransaction` calls. `SetBalance` and `SetStorage` modify the local Anvil node. The fixture binds Anvil to loopback and uses chain ID 31337.

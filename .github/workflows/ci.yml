@@ -38,6 +38,8 @@ jobs:
         run: |
           awk '/^```go$/{block++;next} block == 2 && /^```$/{exit} block == 2{print}' README.md > "${RUNNER_TEMP}/payment_test.go"
           go test "${RUNNER_TEMP}/payment_test.go"
+      - name: Compile Go snippets in the guides
+        run: python3 .github/scripts/check-go-snippets.py
       - run: make test
 
   lint:

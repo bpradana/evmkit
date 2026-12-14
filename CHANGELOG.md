@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.1
+
+- Support fee bumps and cancellation for EIP-7702 and EIP-4844. Blob replacements retain their sidecars and at least double all three fee fields.
+- Add `Delegate` for self-sponsored authorizations signed after nonce allocation. Accept transaction options, including idempotency keys, in `SendTyped`.
+- Bind decimal amounts to token addresses and chains. Add parsing, subtraction, comparison, zero checks, and typed ERC-20 transfers.
+- Expand the cookbook and operational guides with inline examples and compile every Go snippet in the guides in CI.
+
 ## v0.3.0
 
 - Submit EIP-7702 and EIP-4844 transactions through the wallet’s standard `Send` pipeline. Normalize remote authorization signatures and support `SendAndWait`.

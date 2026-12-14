@@ -113,6 +113,7 @@ type txOptions struct {
 	noSimulate bool
 	all        bool
 	matchNonce *uint64
+	delegate   *common.Address
 }
 
 // TxOption changes policy for one transaction.
@@ -129,6 +130,14 @@ func Key(key string) TxOption {
 func Nonce(n uint64) TxOption {
 	return func(o *txOptions) {
 		o.nonce = &n
+	}
+}
+
+// Delegate signs a self-sponsored EIP-7702 authorization after nonce allocation.
+// A zero address revokes delegation. Use a stable Key to retry the intent.
+func Delegate(address common.Address) TxOption {
+	return func(o *txOptions) {
+		o.delegate = &address
 	}
 }
 
@@ -321,7 +330,11 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		}
 	}
 
-	identity, err := payloadID(tx, deploy)
+	if o.delegate != nil && (deploy || tx.isTyped() || tx.MaxFeePerBlobGas != nil || tx.GasPrice != nil || o.legacy) {
+		return fail(ErrInvalidTypedTx)
+	}
+
+	identity, err := payloadID(tx, deploy, o.delegate)
 	if err != nil {
 		return fail(err)
 	}
@@ -375,30 +388,42 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		}
 	}
 
-	tx, err = w.typedFields(ctx, tx, o)
-	if err != nil {
-		return fail(err)
+	var (
+		call Call
+		gas  uint64
+		fees Fees
+	)
+
+	preflight := func() error {
+		tx, err = w.typedFields(ctx, tx, o)
+		if err != nil {
+			return err
+		}
+
+		call = txCall(from, tx, deploy)
+		if dry || *w.c.cfg.Simulate && !o.noSimulate {
+			if _, err = w.simulate(ctx, call); err != nil {
+				return err
+			}
+		}
+
+		gas, err = w.gasLimit(ctx, tx, call, o)
+		if err != nil {
+			return err
+		}
+
+		fees, err = w.c.fees(ctx, tx, o)
+		if err == nil && tx.isTyped() && fees.GasPrice != nil {
+			return ErrInvalidTypedTx
+		}
+
+		return err
 	}
 
-	call := txCall(from, tx, deploy)
-	if dry || *w.c.cfg.Simulate && !o.noSimulate {
-		if _, err = w.simulate(ctx, call); err != nil {
+	if o.delegate == nil {
+		if err := preflight(); err != nil {
 			return fail(err)
 		}
-	}
-
-	gas, err := w.gasLimit(ctx, tx, call, o)
-	if err != nil {
-		return fail(err)
-	}
-
-	fees, err := w.c.fees(ctx, tx, o)
-	if err != nil {
-		return fail(err)
-	}
-
-	if tx.isTyped() && fees.GasPrice != nil {
-		return fail(ErrInvalidTypedTx)
 	}
 
 	nonce, managed, err := w.reserve(ctx, state, from, o, dry, broadcast)
@@ -416,6 +441,19 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 
 	if o.matchNonce != nil && *o.matchNonce != nonce {
 		return fail(ErrNonceMismatch)
+	}
+
+	if o.delegate != nil {
+		auth, err := w.SignSetCodeAuthorization(ctx, *o.delegate, nonce+1)
+		if err != nil {
+			return fail(err)
+		}
+
+		tx.AuthorizationList = []types.SetCodeAuthorization{auth}
+
+		if err := preflight(); err != nil {
+			return fail(err)
+		}
 	}
 
 	if err := w.validateAuthorizations(tx.AuthorizationList, nonce); err != nil {
@@ -493,9 +531,10 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 			state.initialized = false
 		}
 
-		for i := 0; p.tx.Type() <= types.DynamicFeeTxType && errors.Is(p.err, ErrUnderpriced) && !errors.Is(p.err, ErrBroadcastUnknown) && i < w.c.cfg.Gas.MaxBumps; i++ {
+		for i := 0; errors.Is(p.err, ErrUnderpriced) && !errors.Is(p.err, ErrBroadcastUnknown) && i < w.c.cfg.Gas.MaxBumps; i++ {
 			next, err := p.replaceLocked(ctx, state, false, bumpOptions{
 				percent: w.c.cfg.Gas.FeeBump,
+				all:     o.all,
 			})
 			if next != nil {
 				p = next

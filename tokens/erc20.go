@@ -34,6 +34,7 @@ const erc20ABI = `[
 // ERC20Reader provides typed ERC-20 reads.
 type ERC20Reader struct {
 	c        *contract.Contract
+	chainID  uint64
 	mu       sync.RWMutex
 	decimals uint8
 	cached   bool
@@ -42,7 +43,8 @@ type ERC20Reader struct {
 // ERC20 binds an ERC-20 token to a client.
 func ERC20(c *evmkit.Client, a common.Address) *ERC20Reader {
 	return &ERC20Reader{
-		c: contract.MustFromABI(c, a, erc20ABI),
+		c:       contract.MustFromABI(c, a, erc20ABI),
+		chainID: c.ChainID(),
 	}
 }
 
@@ -95,6 +97,8 @@ func (r *ERC20Reader) BalanceOfAmount(ctx context.Context, owner common.Address)
 
 	return units.Amount{
 		Value:    value,
+		Token:    r.Address(),
+		ChainID:  r.chainID,
 		Decimals: decimals,
 		Symbol:   symbol,
 	}, nil
@@ -160,6 +164,26 @@ func (r *ERC20Reader) Parse(ctx context.Context, amount string) (*big.Int, error
 	return units.Parse(amount, d)
 }
 
+// ParseAmount converts decimal text into a token-bound amount.
+func (r *ERC20Reader) ParseAmount(ctx context.Context, text string) (units.Amount, error) {
+	decimals, err := r.Decimals(ctx)
+	if err != nil {
+		return units.Amount{}, err
+	}
+
+	symbol, err := r.Symbol(ctx)
+	if err != nil {
+		return units.Amount{}, err
+	}
+
+	return units.ParseAmount(text, units.Token{
+		Address:  r.Address(),
+		ChainID:  r.chainID,
+		Decimals: decimals,
+		Symbol:   symbol,
+	})
+}
+
 // Format converts raw token units to a decimal string.
 func (r *ERC20Reader) Format(ctx context.Context, amount *big.Int) (string, error) {
 	d, err := r.Decimals(ctx)
@@ -207,6 +231,30 @@ func (r *ERC20Reader) WithWallet(w *evmkit.Wallet) *ERC20Writer {
 // Transfer sends amount units to the recipient.
 func (w *ERC20Writer) Transfer(ctx context.Context, to common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
 	return w.amountWrite(ctx, amount, "transfer", []any{to, amount}, opts)
+}
+
+// TransferAmount sends a token-bound amount. The asset and precision must
+// match this reader, and a supplied chain ID must match the reader and wallet.
+func (w *ERC20Writer) TransferAmount(ctx context.Context, to common.Address, amount units.Amount, opts ...evmkit.TxOption) *evmkit.Pending {
+	if amount.Token != w.Address() || w.chainID != w.wallet.Client().ChainID() || amount.ChainID != 0 && amount.ChainID != w.chainID {
+		return evmkit.Failed(units.ErrIncompatibleAmount)
+	}
+
+	decimals, err := w.Decimals(ctx)
+	if err != nil {
+		return evmkit.Failed(err)
+	}
+
+	if amount.Decimals != decimals {
+		return evmkit.Failed(units.ErrIncompatibleAmount)
+	}
+
+	value := amount.Value
+	if value == nil {
+		value = new(big.Int)
+	}
+
+	return w.Transfer(ctx, to, value, opts...)
 }
 
 // TransferFrom sends units using the signer's allowance.
