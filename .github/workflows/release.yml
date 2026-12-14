@@ -4,19 +4,45 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.tag.outputs.ref }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - id: tag
+        name: Validate release tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected a release tag such as v0.2.0' >&2
+            exit 1
+          fi
+          printf 'ref=refs/tags/%s\nversion=%s\n' "$RELEASE_TAG" "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: resolve
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
@@ -24,6 +50,7 @@ jobs:
       - run: make test
 
   package:
+    needs: resolve
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -36,6 +63,8 @@ jobs:
           - windows-arm64
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
@@ -44,7 +73,7 @@ jobs:
           syft-version: v1.36.0
       - name: Build and package
         env:
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ needs.resolve.outputs.version }}
           PLATFORM: ${{ matrix.platform }}
         run: bash .github/scripts/package-release.sh "$VERSION" "$PLATFORM" "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -54,7 +83,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [test, package]
+    needs: [resolve, test, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -62,6 +91,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: release-*
@@ -78,7 +109,7 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ needs.resolve.outputs.version }}
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
           dist="$RUNNER_TEMP/dist"
