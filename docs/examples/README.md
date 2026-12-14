@@ -9,6 +9,7 @@ Use Go 1.25 or newer. The read examples run directly from their published packag
 | Resolve an ENS name | [ens](ens/main.go) | Read an address through Ethereum mainnet ENS |
 | Batch token balances | [multicall](multicall/main.go) | Send typed ABI reads through Multicall3 and decode results in order |
 | ERC-20 transfer history | [events](events/main.go) | Filter by contract and scan an inclusive block range |
+| Resumable transfer indexer | [indexer](indexer/indexer.go) | Backfill, verify checkpoints, and undo provisional transfers on a reorg |
 | Preview a payment | [dryrun](dryrun/preview_test.go) | Sign and simulate on a test chain with no broadcast |
 | Deploy a contract | [deployment](deployment/README.md) | Deploy bytecode, read the receipt address, and call the contract |
 | Recover a payment | [payments](payments/README.md) | Retry after an accepted transaction loses its RPC reply and verify a single credit |

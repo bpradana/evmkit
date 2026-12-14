@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/units"
 	"github.com/ethereum/go-ethereum/common"
 )
 
@@ -172,4 +173,19 @@ func TestAnvilForkRetainsLocalUpstreamState(t *testing.T) {
 	if err != nil || balance.Int64() != 17 {
 		t.Fatalf("upstream balance after fork mutation = %v, %v", balance, err)
 	}
+}
+
+func ExampleNewAnvil() {
+	testOnFork := func(t *testing.T) {
+		height := uint64(22_000_000)
+		fork := NewAnvil(t, AnvilConfig{
+			ForkURL:   os.Getenv("EVM_TEST_FORK_RPC"),
+			ForkBlock: &height,
+		})
+
+		alice := fork.Account("alice")
+		AssertBalance(t, fork, alice.Address(), units.Ether("10000"))
+	}
+
+	_ = testOnFork
 }

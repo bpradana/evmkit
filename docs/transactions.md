@@ -54,3 +54,23 @@ Call `Resolve` on the original pending handle to wait for finality and determine
 ## Separate preparation from broadcast
 
 `Prepare` signs and reserves a nonce. Retain the signed bytes when you manage submission yourself. `SendRaw` accepts the prepared transaction and recognizes signed attempts with existing receipts. For an atomic application record plus SQL journal write, use `InTx(dbTx)` and commit before calling `SendRaw`. [Atomic preparation](journals.md#commit-a-signed-payment-with-application-state)
+
+## Transaction lifecycle
+
+```mermaid
+flowchart LR
+    A[Validate and simulate] --> B[Estimate gas and fees]
+    B --> C[Reserve sender nonce]
+    C --> D[Sign and save to journal]
+    D --> E[Broadcast signed bytes]
+    E --> F[Track receipt and confirmations]
+    F --> G[Record settled outcome]
+    F -->|Still pending| H[Speed up or cancel]
+    H --> E
+```
+
+Validation and simulation failures occur before a new signed transaction is journaled. An accepted broadcast returns a signed hash. If the result is uncertain, recover the journaled attempt before changing the fee, nonce, or payment ID.
+
+For one-call settlement, use `Wallet.SendAndWait` with the client’s confirmation defaults. When submission and settlement use separate deadlines, retain the pending handle and call `Wait` with the settlement context. Review the [chain guide](chains.md) for fee and finality differences.
+
+**Next** · [Events](events.md)

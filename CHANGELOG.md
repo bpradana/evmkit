@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0
+
+- Submit EIP-7702 and EIP-4844 transactions through the wallet’s standard `Send` pipeline. Normalize remote authorization signatures and support `SendAndWait`.
+- Return batch-bound typed multicall handles, batch token and vault reads, and infer the signing wallet in EIP-2612 and Permit2 permit helpers. See the [migration guide](docs/migration.md#typed-sends-and-batches).
+- Add EntryPoint v0.7 and v0.8 hashing, v0.7 SimpleAccount signing, Permit2 presets, and single-option OpenTelemetry instrumentation.
+- Fetch verified ABIs from Sourcify or Etherscan, resolve standard proxies, and generate bindings from deployed addresses. Add project scaffolding, the Foundry development loop, RPC commands, and decoded traces.
+- Add decimal-aware amounts, retry and recovery guidance, and argument decoding for common contract reverts.
+- Add RPC capture and replay, offline fork caches, gas snapshots, more Go examples, and guides for production operation and recovery.
+
 ## v0.2.0
 
 - Support Go 1.25 and move the CLI, build-time vet tool, signer helpers, and Redis and SQL adapters into optional modules.

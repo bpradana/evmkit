@@ -74,6 +74,51 @@ type Hooks struct {
 	OnRetry    func(context.Context, string)
 }
 
+// Telemetry configures instrumentation for each RPC attempt and client event.
+type Telemetry struct {
+	RPC   Middleware
+	Hooks Hooks
+}
+
+// ComposeHooks calls each configured callback in the order supplied.
+func ComposeHooks(hooks ...Hooks) Hooks {
+	var combined Hooks
+	for _, h := range hooks {
+		combined.OnSend = chainCallback(combined.OnSend, h.OnSend)
+		combined.OnConfirm = chainCallback(combined.OnConfirm, h.OnConfirm)
+		combined.OnReplace = chainCallback(combined.OnReplace, h.OnReplace)
+		combined.OnReorg = chainCallback(combined.OnReorg, h.OnReorg)
+		combined.OnFailover = chainCallback(combined.OnFailover, h.OnFailover)
+
+		switch {
+		case combined.OnRetry == nil:
+			combined.OnRetry = h.OnRetry
+		case h.OnRetry != nil:
+			previous := combined.OnRetry
+			combined.OnRetry = func(ctx context.Context, method string) {
+				previous(ctx, method)
+				h.OnRetry(ctx, method)
+			}
+		}
+	}
+
+	return combined
+}
+
+func chainCallback[T any](first, second func(T)) func(T) {
+	switch {
+	case first == nil:
+		return second
+	case second == nil:
+		return first
+	default:
+		return func(value T) {
+			first(value)
+			second(value)
+		}
+	}
+}
+
 type wireRequest struct {
 	Version string `json:"jsonrpc"`
 	ID      uint64 `json:"id"`
@@ -188,7 +233,7 @@ func (c *Client) writeGuard(method string) error {
 
 func readMethod(method string) bool {
 	switch method {
-	case "eth_chainId", "eth_blockNumber", "eth_call", "eth_simulateV1", "eth_estimateGas", "eth_feeHistory", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_createAccessList", "net_version", "net_listening", "net_peerCount", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction":
+	case "eth_chainId", "eth_blockNumber", "eth_call", "eth_simulateV1", "eth_estimateGas", "eth_feeHistory", "eth_blobBaseFee", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_createAccessList", "net_version", "net_listening", "net_peerCount", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction":
 		return true
 	}
 
@@ -349,7 +394,7 @@ func (c *Client) quorum(ctx context.Context, req *Request) (*Response, error) {
 		if req.Method == "eth_blockNumber" {
 			var height *hexutil.Uint64
 			if err := json.Unmarshal(r.resp.Result, &height); err != nil || height == nil {
-				failures = append(failures, errors.New("evmkit: invalid block height"))
+				failures = append(failures, fmt.Errorf("%w: invalid block height", ErrInvalidRPCResponse))
 				continue
 			}
 
@@ -419,7 +464,7 @@ func (c *Client) attempt(ctx context.Context, ep *endpoint, req *Request) (*Resp
 	}
 
 	if err == nil && resp == nil {
-		err = errors.New("evmkit: middleware returned a nil response")
+		err = fmt.Errorf("%w: middleware returned a nil response", ErrInvalidRPCResponse)
 	}
 
 	if err == nil {

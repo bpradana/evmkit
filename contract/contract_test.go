@@ -213,3 +213,83 @@ func ExampleCall() {
 	fmt.Println(count)
 	// Output: 9
 }
+
+func ExampleMethodCall_Send() {
+	ctx := context.Background()
+
+	chain, err := evmtest.Open(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		_ = chain.Close()
+	}()
+
+	wallet := chain.Client().WithSigner(chain.Account("alice"))
+
+	// This fixture accepts any calldata and does not write storage.
+	deploy := wallet.DeployCode(ctx, []byte{0x60, 0x01, 0x60, 0x00, 0xf3})
+	if err := deploy.Err(); err != nil {
+		panic(err)
+	}
+
+	chain.Mine(1)
+
+	deployed, err := deploy.Wait(ctx)
+	if err != nil {
+		panic(err)
+	}
+
+	switchContract := contract.MustFromABI(chain.Client(), deployed.ContractAddress,
+		`["function setEnabled(bool enabled)"]`,
+	)
+
+	write := switchContract.Method("setEnabled", true).Send(ctx, wallet, evmkit.Key("enable-feature"))
+	if err := write.Err(); err != nil {
+		panic(err)
+	}
+
+	chain.Mine(1)
+
+	receipt, err := write.Wait(ctx)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(receipt.Status)
+	// Output: 1
+}
+
+func ExampleAddCall() {
+	ctx := context.Background()
+	rpc := new(evmtest.FakeRPC)
+	rpc.On("eth_chainId").Return("0x539")
+	rpc.On("eth_call").Return(common.BigToHash(big.NewInt(9)).Hex())
+
+	client, err := evmkit.Dial(ctx, "https://rpc.example", evmkit.WithTransport(rpc))
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	counter := contract.MustFromABI(client, common.HexToAddress("0x1234"),
+		`["function count() view returns (uint256)"]`,
+	)
+	batch := client.Multi(ctx)
+	count := contract.AddCall[*big.Int](batch, counter, "count")
+
+	results, err := batch.Do()
+	if err != nil {
+		panic(err)
+	}
+
+	value, err := count.Get(results)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(value)
+	// Output: 9
+}

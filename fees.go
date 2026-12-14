@@ -103,12 +103,12 @@ func (c *Client) fees(ctx context.Context, tx Tx, opts txOptions) (Fees, error) 
 		tx.MaxPriorityFee,
 	}
 	if fees.GasPrice != nil && (fees.MaxFee != nil || fees.MaxPriorityFee != nil) {
-		return Fees{}, errors.New("evmkit: legacy and EIP-1559 fees are mutually exclusive")
+		return Fees{}, fmt.Errorf("%w: legacy and EIP-1559 fees are mutually exclusive", ErrInvalidFees)
 	}
 
 	if opts.legacy {
 		if fees.MaxFee != nil || fees.MaxPriorityFee != nil {
-			return Fees{}, errors.New("evmkit: Legacy cannot use EIP-1559 fees")
+			return Fees{}, fmt.Errorf("%w: Legacy cannot use EIP-1559 fees", ErrInvalidFees)
 		}
 
 		if fees.GasPrice == nil {
@@ -150,12 +150,12 @@ func (c *Client) fees(ctx context.Context, tx Tx, opts txOptions) (Fees, error) 
 	}
 
 	if fees.GasPrice == nil && (fees.MaxFee == nil || fees.MaxPriorityFee == nil || fees.MaxFee.Cmp(fees.MaxPriorityFee) < 0) {
-		return Fees{}, errors.New("evmkit: EIP-1559 fees require a cap at least as large as the tip")
+		return Fees{}, fmt.Errorf("%w: EIP-1559 fees require a cap at least as large as the tip", ErrInvalidFees)
 	}
 
 	for _, fee := range []*big.Int{fees.GasPrice, fees.MaxFee, fees.MaxPriorityFee} {
 		if fee != nil && (fee.Sign() < 0 || fee.BitLen() > 256) {
-			return Fees{}, errors.New("evmkit: fee must fit uint256")
+			return Fees{}, fmt.Errorf("%w: fee must fit uint256", ErrInvalidFees)
 		}
 	}
 

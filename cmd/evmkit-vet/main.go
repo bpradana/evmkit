@@ -16,7 +16,16 @@ import (
 const evmkitPath = "github.com/bpradana/evmkit"
 
 func main() {
+	settlement := &analysis.Analyzer{
+		Name: "settlement",
+		Doc:  "check explicit confirmation policies and discarded settlement tracking",
+		Run:  checkSettlement,
+	}
+	settlement.Flags.BoolVar(&requireWaitPolicy, "require-wait-policy", false, "Require an explicit policy on calls to Pending.Wait")
+	settlement.Flags.BoolVar(&requirePendingTracking, "require-tracking", false, "Report Pending values used only to inspect immediate errors")
+
 	unitchecker.Main(
+		settlement,
 		&analysis.Analyzer{
 			Name: "multiline",
 			Doc:  "require multiline struct fields and nonempty blocks",
@@ -44,8 +53,13 @@ func main() {
 		},
 		&analysis.Analyzer{
 			Name: "nocontext",
-			Doc:  "check unbounded waits inside HTTP handlers",
+			Doc:  "check unbounded waits and unkeyed sends inside HTTP handlers",
 			Run:  checkContext,
+		},
+		&analysis.Analyzer{
+			Name: "floatingamount",
+			Doc:  "check explicit float-to-integer conversions used to construct big integers",
+			Run:  checkFloatAmount,
 		},
 	)
 }
@@ -182,18 +196,9 @@ func checkRetry(pass *analysis.Pass) (any, error) {
 				}
 
 				call, ok := n.(*ast.CallExpr)
-				if !ok || !belongs(target(pass, call), evmkitPath, "Send") || call.Ellipsis.IsValid() {
-					return true
+				if ok && sendNeedsKey(pass, call) {
+					pass.Reportf(call.Pos(), "Send in a loop has no explicit idempotency key")
 				}
-
-				for _, arg := range call.Args {
-					option, ok := arg.(*ast.CallExpr)
-					if ok && belongs(target(pass, option), evmkitPath, "Key") {
-						return true
-					}
-				}
-
-				pass.Reportf(call.Pos(), "Send in a loop has no explicit idempotency key")
 
 				return true
 			})
@@ -201,6 +206,56 @@ func checkRetry(pass *analysis.Pass) (any, error) {
 			return true
 		})
 	}
+
+	return nil, nil
+}
+
+func sendNeedsKey(pass *analysis.Pass, call *ast.CallExpr) bool {
+	fn := target(pass, call)
+	if (!belongs(fn, evmkitPath, "Send") && !belongs(fn, evmkitPath, "SendAndWait")) || call.Ellipsis.IsValid() {
+		return false
+	}
+
+	for _, arg := range call.Args {
+		option, ok := arg.(*ast.CallExpr)
+		if ok && belongs(target(pass, option), evmkitPath, "Key") {
+			return false
+		}
+
+		// An option forwarded via a variable can contain a key.
+		if typ := pass.TypesInfo.TypeOf(arg); typ != nil && typ.String() == evmkitPath+".TxOption" && !ok {
+			return false
+		}
+	}
+
+	return true
+}
+
+func checkFloatAmount(pass *analysis.Pass) (any, error) {
+	calls(pass, func(call *ast.CallExpr, function *types.Func) {
+		if !belongs(function, "math/big", "NewInt") && !belongs(function, "math/big", "SetInt64") && !belongs(function, "math/big", "SetUint64") {
+			return
+		}
+
+		if len(call.Args) != 1 {
+			return
+		}
+
+		conversion, ok := ast.Unparen(call.Args[0]).(*ast.CallExpr)
+		if !ok || len(conversion.Args) != 1 || !pass.TypesInfo.Types[conversion.Fun].IsType() {
+			return
+		}
+
+		arg := pass.TypesInfo.TypeOf(conversion.Args[0])
+		if arg == nil {
+			return
+		}
+
+		basic, ok := arg.Underlying().(*types.Basic)
+		if ok && basic.Info()&types.IsFloat != 0 {
+			pass.Reportf(conversion.Pos(), "converting a float to a big integer amount loses precision; parse decimal text with units.Parse")
+		}
+	})
 
 	return nil, nil
 }
@@ -236,7 +291,15 @@ func checkContext(pass *analysis.Pass) (any, error) {
 
 			ast.Inspect(body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
-				if !ok || !belongs(target(pass, call), evmkitPath, "Wait") || len(call.Args) == 0 {
+				if !ok {
+					return true
+				}
+
+				if sendNeedsKey(pass, call) {
+					pass.Reportf(call.Pos(), "Send in an HTTP handler has no explicit idempotency key")
+				}
+
+				if !belongs(target(pass, call), evmkitPath, "Wait") || len(call.Args) == 0 {
 					return true
 				}
 
@@ -252,6 +315,82 @@ func checkContext(pass *analysis.Pass) (any, error) {
 	}
 
 	return nil, nil
+}
+
+var requireWaitPolicy, requirePendingTracking bool
+
+func checkSettlement(pass *analysis.Pass) (any, error) {
+	if requireWaitPolicy {
+		calls(pass, func(call *ast.CallExpr, fn *types.Func) {
+			if belongs(fn, evmkitPath, "Wait") && needsWaitPolicy(pass, call) {
+				pass.Reportf(call.Pos(), "Wait uses the chain default; explicitly pass Confirmations or UntilFinalized where settlement policy is required")
+			}
+		})
+	}
+
+	if !requirePendingTracking {
+		return nil, nil
+	}
+
+	inspected := make(map[types.Object]*ast.CallExpr)
+	uses := make(map[types.Object]int)
+
+	for _, file := range pass.Files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if ident, ok := node.(*ast.Ident); ok {
+				uses[pass.TypesInfo.Uses[ident]]++
+			}
+
+			call, ok := node.(*ast.CallExpr)
+			if !ok || !belongs(target(pass, call), evmkitPath, "Err") {
+				return true
+			}
+
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+
+			switch receiver := ast.Unparen(selector.X).(type) {
+			case *ast.CallExpr:
+				if belongs(target(pass, receiver), evmkitPath, "Send") {
+					pass.Reportf(call.Pos(), "Send result used only for Err; retain the Pending to wait or recover the operation")
+				}
+			case *ast.Ident:
+				inspected[pass.TypesInfo.Uses[receiver]] = call
+			}
+
+			return true
+		})
+	}
+
+	for object, call := range inspected {
+		if object != nil && uses[object] == 1 {
+			pass.Reportf(call.Pos(), "Pending used only for Err; wait or retain its hash or operation key")
+		}
+	}
+
+	return nil, nil
+}
+
+func needsWaitPolicy(pass *analysis.Pass, call *ast.CallExpr) bool {
+	if len(call.Args) == 0 || call.Ellipsis.IsValid() {
+		return false
+	}
+
+	for _, arg := range call.Args[1:] {
+		option, ok := ast.Unparen(arg).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+
+		fn := target(pass, option)
+		if !belongs(fn, evmkitPath, "AutoSpeedUp") {
+			return false
+		}
+	}
+
+	return true
 }
 
 func checkMultiline(pass *analysis.Pass) (any, error) {

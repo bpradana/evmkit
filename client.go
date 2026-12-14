@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,6 +53,15 @@ type Client struct {
 }
 
 func connect(ctx context.Context, s settings) (*Client, error) {
+	var instrumentation []Middleware
+
+	for _, t := range s.telemetry {
+		s.hooks = ComposeHooks(s.hooks, t.Hooks)
+		if t.RPC != nil {
+			instrumentation = append(instrumentation, t.RPC)
+		}
+	}
+
 	life, cancel := context.WithCancel(context.Background())
 
 	c := &Client{
@@ -80,7 +90,7 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 		c.endpoints = append(c.endpoints, &endpoint{
 			url:     url,
 			gate:    make(chan struct{}, 1),
-			handler: wrap(c.exchange, s.inner[url]),
+			handler: wrap(c.exchange, append(slices.Clone(instrumentation), s.inner[url]...)),
 		})
 	}
 
@@ -312,7 +322,7 @@ func blockArg(at []BlockRef) (any, error) {
 	}
 
 	if len(at) > 1 {
-		return nil, errors.New("evmkit: expected one block selector")
+		return nil, fmt.Errorf("%w: expected one block selector", ErrInvalidBlock)
 	}
 
 	raw := string(at[0])
@@ -326,14 +336,14 @@ func blockArg(at []BlockRef) (any, error) {
 	if hex, ok := strings.CutPrefix(raw, "hash:"); ok {
 		var hash common.Hash
 		if err := hash.UnmarshalText([]byte(hex)); err != nil {
-			return nil, errors.New("evmkit: invalid block hash")
+			return nil, fmt.Errorf("%w: invalid block hash", ErrInvalidBlock)
 		}
 
 		return gethrpc.BlockNumberOrHashWithHash(hash, false), nil
 	}
 
 	if _, err := hexutil.DecodeBig(raw); err != nil {
-		return nil, errors.New("evmkit: invalid block selector")
+		return nil, ErrInvalidBlock
 	}
 
 	return raw, nil
@@ -554,11 +564,17 @@ func (c *Client) decodeRevert(err error, simulated bool) *RevertError {
 			copy(rev.Selector[:], rev.Data[:4])
 
 			rev.Reason, _ = abi.UnpackRevert(rev.Data)
+
+			rev.Reason = safeRevertReason(rev.Reason)
 			if decoder, ok := c.customErrors.Load(rev.Selector); ok {
 				rev.Custom = decoder.(func([]byte) error)(rev.Data[4:])
 				if rev.Custom != nil {
 					rev.Reason = rev.Custom.Error()
 				}
+			}
+
+			if rev.Reason == "" {
+				rev.Reason = commonRevertReason(rev.Selector, rev.Data[4:])
 			}
 		}
 	}

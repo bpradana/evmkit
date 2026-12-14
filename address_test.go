@@ -31,3 +31,18 @@ func TestMustAddressPanicsOnInvalidInput(t *testing.T) {
 
 	MustAddress("bad")
 }
+
+func TestAddrResolveHexAndInvalidInputs(t *testing.T) {
+	address := MustAddress("0x1234567890123456789012345678901234567890")
+
+	got, err := Addr(address.Hex()).Resolve(t.Context(), nil)
+	if err != nil || got != address {
+		t.Fatalf("address = %s, %v", got, err)
+	}
+
+	for _, value := range []Addr{"0x123", "vitalik.eth", "arbitrary text"} {
+		if _, err := value.Resolve(t.Context(), nil); !errors.Is(err, ErrInvalidAddress) {
+			t.Fatalf("Resolve(%q) = %v", value, err)
+		}
+	}
+}

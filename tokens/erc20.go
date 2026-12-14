@@ -56,9 +56,19 @@ func (r *ERC20Reader) Name(ctx context.Context) (string, error) {
 	return contract.Call[string](ctx, r.c, "name")
 }
 
+// AddName queues a Name read in the batch.
+func (r *ERC20Reader) AddName(batch *evmkit.Multi) evmkit.MultiValue[string] {
+	return contract.AddCall[string](batch, r.c, "name")
+}
+
 // Symbol reads the token symbol.
 func (r *ERC20Reader) Symbol(ctx context.Context) (string, error) {
 	return contract.Call[string](ctx, r.c, "symbol")
+}
+
+// AddSymbol queues a Symbol read in the batch.
+func (r *ERC20Reader) AddSymbol(batch *evmkit.Multi) evmkit.MultiValue[string] {
+	return contract.AddCall[string](batch, r.c, "symbol")
 }
 
 // BalanceOf reads an owner's raw balance.
@@ -66,8 +76,32 @@ func (r *ERC20Reader) BalanceOf(ctx context.Context, a common.Address) (*big.Int
 	return contract.Call[*big.Int](ctx, r.c, "balanceOf", a)
 }
 
+// BalanceOfAmount reads the raw balance and its ERC-20 display metadata.
+func (r *ERC20Reader) BalanceOfAmount(ctx context.Context, owner common.Address) (units.Amount, error) {
+	value, err := r.BalanceOf(ctx, owner)
+	if err != nil {
+		return units.Amount{}, err
+	}
+
+	decimals, err := r.Decimals(ctx)
+	if err != nil {
+		return units.Amount{}, err
+	}
+
+	symbol, err := r.Symbol(ctx)
+	if err != nil {
+		return units.Amount{}, err
+	}
+
+	return units.Amount{
+		Value:    value,
+		Decimals: decimals,
+		Symbol:   symbol,
+	}, nil
+}
+
 // AddBalanceOf queues an owner's raw balance in a Multicall batch.
-func (r *ERC20Reader) AddBalanceOf(batch *evmkit.Multi, owner common.Address) (evmkit.MultiValue[*big.Int], error) {
+func (r *ERC20Reader) AddBalanceOf(batch *evmkit.Multi, owner common.Address) evmkit.MultiValue[*big.Int] {
 	return contract.AddCall[*big.Int](batch, r.c, "balanceOf", owner)
 }
 
@@ -76,9 +110,19 @@ func (r *ERC20Reader) TotalSupply(ctx context.Context) (*big.Int, error) {
 	return contract.Call[*big.Int](ctx, r.c, "totalSupply")
 }
 
+// AddTotalSupply queues a TotalSupply read in the batch.
+func (r *ERC20Reader) AddTotalSupply(batch *evmkit.Multi) evmkit.MultiValue[*big.Int] {
+	return contract.AddCall[*big.Int](batch, r.c, "totalSupply")
+}
+
 // Allowance reads the spender's remaining allowance.
 func (r *ERC20Reader) Allowance(ctx context.Context, owner, spender common.Address) (*big.Int, error) {
 	return contract.Call[*big.Int](ctx, r.c, "allowance", owner, spender)
+}
+
+// AddAllowance queues a Allowance read in the batch.
+func (r *ERC20Reader) AddAllowance(batch *evmkit.Multi, owner, spender common.Address) evmkit.MultiValue[*big.Int] {
+	return contract.AddCall[*big.Int](batch, r.c, "allowance", owner, spender)
 }
 
 // Decimals reads and caches the token's number of decimal places.
@@ -99,6 +143,11 @@ func (r *ERC20Reader) Decimals(ctx context.Context) (uint8, error) {
 	}
 
 	return value, err
+}
+
+// AddDecimals queues a Decimals read in the batch.
+func (r *ERC20Reader) AddDecimals(batch *evmkit.Multi) evmkit.MultiValue[uint8] {
+	return contract.AddCall[uint8](batch, r.c, "decimals")
 }
 
 // Parse converts a decimal amount using this token's precision.
@@ -126,9 +175,19 @@ func (r *ERC20Reader) PermitNonce(ctx context.Context, a common.Address) (*big.I
 	return contract.Call[*big.Int](ctx, r.c, "nonces", a)
 }
 
+// AddPermitNonce queues a PermitNonce read in the batch.
+func (r *ERC20Reader) AddPermitNonce(batch *evmkit.Multi, a common.Address) evmkit.MultiValue[*big.Int] {
+	return contract.AddCall[*big.Int](batch, r.c, "nonces", a)
+}
+
 // DomainSeparator reads the token's EIP-712 domain separator.
 func (r *ERC20Reader) DomainSeparator(ctx context.Context) ([32]byte, error) {
 	return contract.Call[[32]byte](ctx, r.c, "DOMAIN_SEPARATOR")
+}
+
+// AddDomainSeparator queues a DomainSeparator read in the batch.
+func (r *ERC20Reader) AddDomainSeparator(batch *evmkit.Multi) evmkit.MultiValue[[32]byte] {
+	return contract.AddCall[[32]byte](batch, r.c, "DOMAIN_SEPARATOR")
 }
 
 // ERC20Writer signs token writes through a wallet.

@@ -3,8 +3,11 @@ package evmkit
 import (
 	"context"
 	"errors"
+	"math/big"
 	"strings"
 	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 func TestErrorClassification(t *testing.T) {
@@ -65,5 +68,26 @@ func TestErrorClassification(t *testing.T) {
 		Actual:   "string",
 	}).Error(); !strings.Contains(got, "value: expected uint64, got string") {
 		t.Fatalf("decode error = %q", got)
+	}
+}
+
+func TestRecoveryHintsAndBundledRevertArguments(t *testing.T) {
+	for code, guidance := range errorGuidance {
+		if guidance.Hint == "" || guidance.Retry == "" || !strings.HasPrefix(guidance.DocsURL, errorReference) {
+			t.Errorf("%v has incomplete guidance: %+v", code, guidance)
+		}
+	}
+
+	selector := [4]byte{0xfb, 0x8f, 0x41, 0xb2}
+	spender := common.HexToAddress("0x1234")
+
+	data, err := commonReverts[selector].Inputs.Pack(spender, big.NewInt(0), big.NewInt(1_000_000_000_000_000_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "ERC20InsufficientAllowance(" + spender.Hex() + ", 0, 1000000000000000000)"
+	if got := commonRevertReason(selector, data); got != want {
+		t.Fatalf("reason = %q, want %q", got, want)
 	}
 }

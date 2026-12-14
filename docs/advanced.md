@@ -34,7 +34,9 @@ Use `Impersonate` and `StopImpersonating` for node-signed `eth_sendTransaction` 
 
 ## Submit newer transaction types
 
-Construct a go-ethereum `types.SetCodeTx` or `types.BlobTx` and submit it through `wallet.SendTyped`. Supply the nonce, gas limit, fee caps, and the appropriate authorization list or complete blob sidecar. The wallet checks the signed transaction and journals its bytes before broadcast. Manage these manually allocated nonces with the rest of your sender's transactions.
+Use `Wallet.Send` with `Tx.AuthorizationList` for EIP-7702, or a complete `Tx.BlobSidecar` for EIP-4844. The wallet uses its normal simulation, gas estimation, nonce allocation, fee selection, and journal. Set `Tx.MaxFeePerBlobGas` to choose a blob fee cap explicitly. The default is twice the provider's reported blob base fee.
+
+`Wallet.SendTyped` accepts a prepared go-ethereum transaction and checks that its nonce matches the wallet allocator. If the authority also pays for an EIP-7702 transaction, serialize the authorization and send with other sends from that account. Wait for inclusion before signing another transaction from the authority.
 
 `wallet.SignSetCodeAuthorization` signs a chain-bound EIP-7702 authorization for the supplied nonce and delegate. A zero delegate requests revocation. Use the authority's nonce for the authorization and the transaction sender's nonce for the outer transaction. When the authority is also the sender, follow EIP-7702's nonce increment rule.
 
@@ -42,4 +44,6 @@ For EntryPoint v0.7 smart accounts, use `userop.New(bundlerRPC, entryPoint)` to 
 
 ## Trace RPCs and transaction broadcasts
 
-Create instrumentation with `middleware.OpenTelemetry(tracer, meter)`. Install its `RPC` middleware for each endpoint to record request and broadcast spans and provider latency. Pass the returned callbacks to `evmkit.WithHooks` to count retries, failovers, and acknowledged sends. If you already use hooks, compose the callbacks before configuring the client.
+Create instrumentation with `middleware.OpenTelemetry(tracer, meter)`. Pass the result to `evmkit.WithTelemetry` to instrument every configured endpoint and receive retry, failover, and acknowledged-send metrics. Existing `WithHooks` callbacks run alongside telemetry callbacks.
+
+**Next** · [Account abstraction](account-abstraction.md)

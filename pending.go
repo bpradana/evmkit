@@ -149,7 +149,7 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 	}
 
 	if o.confirmations == 0 || o.every != 0 && (o.every < 0 || o.maxFee == nil || o.maxFee.Sign() <= 0) {
-		return nil, Entry{}, errors.New("evmkit: invalid Wait options")
+		return nil, Entry{}, ErrInvalidWaitOptions
 	}
 
 	active := p
@@ -184,7 +184,7 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 			}
 
 			if receipt.BlockNumber == nil || receipt.TxHash != candidate.Hash {
-				return nil, Entry{}, errors.New("evmkit: malformed transaction receipt")
+				return nil, Entry{}, fmt.Errorf("%w: malformed transaction receipt", ErrInvalidRPCResponse)
 			}
 
 			foundReceipt = true
@@ -513,7 +513,7 @@ func (p *Pending) Cancel(ctx context.Context) (*Pending, error) {
 
 func (p *Pending) replace(ctx context.Context, cancel bool, o bumpOptions) (*Pending, error) {
 	if p.w == nil || p.tx == nil {
-		return nil, errors.New("evmkit: replacement requires a signed transaction")
+		return nil, fmt.Errorf("%w: replacement requires a signed transaction", ErrMissingTransaction)
 	}
 
 	if p.w.signer == nil || p.w.c.cfg.Mode != "live" || p.dry {
@@ -547,7 +547,7 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 	w := p.w
 
 	if math.IsNaN(o.percent) || math.IsInf(o.percent, 0) || o.percent > 1_000_000 {
-		return nil, errors.New("evmkit: invalid replacement fee increase")
+		return nil, fmt.Errorf("%w: invalid replacement fee increase", ErrInvalidFees)
 	}
 
 	candidates, conflict, err := p.attempts(ctx)
@@ -576,7 +576,7 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 
 	original := base.tx
 	if original.Type() > types.DynamicFeeTxType {
-		return nil, errors.New("evmkit: this transaction type cannot be replaced by Wallet")
+		return nil, ErrUnsupportedReplacement
 	}
 
 	step := int64(math.Ceil(max(12.5, o.percent) * 100))
@@ -689,11 +689,56 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 	return next, err
 }
 
+// String describes the transaction and its submission state for logging.
 func (p *Pending) String() string {
-	h, err := p.Hash()
-	if err != nil {
-		return fmt.Sprintf("evmkit pending %s: %v", h, err)
+	if p == nil {
+		return "<nil>"
 	}
 
-	return "evmkit pending " + h.Hex()
+	var summary string
+
+	switch {
+	case p.tx != nil:
+		summary = fmt.Sprintf("tx %s nonce %d", p.tx.Hash(), p.tx.Nonce())
+	case p.err != nil:
+		summary = "tx failed before signing"
+	default:
+		return "tx no-op"
+	}
+
+	if p.err != nil {
+		return fmt.Sprintf("%s: %v", summary, p.err)
+	}
+
+	if p.dry {
+		return summary + " (dry run)"
+	}
+
+	return summary
+}
+
+// String describes the outcome, block, and gas cost for logging.
+func (r *Receipt) String() string {
+	switch {
+	case r == nil:
+		return "<nil>"
+	case r.NoOp:
+		return "tx no-op"
+	case r.DryRun:
+		return "tx dry run"
+	case r.Receipt == nil:
+		return "tx receipt unavailable"
+	}
+
+	outcome := "mined"
+	if r.Status == types.ReceiptStatusFailed {
+		outcome = "reverted"
+	}
+
+	summary := fmt.Sprintf("tx %s %s block %v · gas %d", r.TxHash, outcome, r.BlockNumber, r.GasUsed)
+	if r.EffectiveGasPrice != nil {
+		return fmt.Sprintf("%s @ %s wei", summary, r.EffectiveGasPrice)
+	}
+
+	return summary
 }

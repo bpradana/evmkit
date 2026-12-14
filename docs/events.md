@@ -47,3 +47,13 @@ Save irreversible application effects and their cursor in the same database tran
 Confirmations reduce exposure to reorganizations. Use a finalized boundary if your downstream action requires stronger settlement and the network supports it.
 
 Call `Unconfirmed().Watch()` when you need near-head events and can reverse provisional effects. The watcher can emit a previously observed log again with `Removed()` set when its block is replaced. Reorg tracking is limited to its recent in-memory window. Persist enough state to reconcile deeper changes or changes seen while the process was offline.
+
+## Build a resumable transfer indexer
+
+The [transfer indexer](examples/indexer/indexer.go) backfills a fixed range, verifies saved block hashes, and switches to `Resume(cursor).Watch()`. The store commits each transfer and its cursor together. A repeated event with the same cursor leaves the projection unchanged. A removal drops the earlier provisional transfer. On restart, the indexer verifies the saved blocks and rewinds from the first mismatch before replaying.
+
+Use one worker for each filter and checkpoint. A production store should scope records by chain, token, and filter. Keep provisional balances separate from any irreversible actions, and settle those actions at your application's chosen confirmation depth. [Reorg and restart test](examples/indexer/indexer_test.go)
+
+For providers with strict limits, keep each initial block range within the provider’s documented bounds and split large address sets into separately checkpointed streams. Back off on quota errors. Historical backfills can run against an archive endpoint independently of a live subscription endpoint.
+
+**Next** · [Testing](testing.md)

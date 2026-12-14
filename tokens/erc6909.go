@@ -45,6 +45,15 @@ func (r *ERC6909Reader) BalanceOf(ctx context.Context, owner common.Address, id 
 	return contract.Call[*big.Int](ctx, r.c, "balanceOf", owner, id)
 }
 
+// AddBalanceOf queues a BalanceOf read in the batch.
+func (r *ERC6909Reader) AddBalanceOf(batch *evmkit.Multi, owner common.Address, id *big.Int) evmkit.MultiValue[*big.Int] {
+	if err := checkAmount(id); err != nil {
+		return evmkit.RejectedMultiValue[*big.Int](err)
+	}
+
+	return contract.AddCall[*big.Int](batch, r.c, "balanceOf", owner, id)
+}
+
 // Allowance reads a spender's remaining allowance for a token ID.
 func (r *ERC6909Reader) Allowance(ctx context.Context, owner, spender common.Address, id *big.Int) (*big.Int, error) {
 	if err := checkAmount(id); err != nil {
@@ -54,9 +63,23 @@ func (r *ERC6909Reader) Allowance(ctx context.Context, owner, spender common.Add
 	return contract.Call[*big.Int](ctx, r.c, "allowance", owner, spender, id)
 }
 
+// AddAllowance queues a Allowance read in the batch.
+func (r *ERC6909Reader) AddAllowance(batch *evmkit.Multi, owner, spender common.Address, id *big.Int) evmkit.MultiValue[*big.Int] {
+	if err := checkAmount(id); err != nil {
+		return evmkit.RejectedMultiValue[*big.Int](err)
+	}
+
+	return contract.AddCall[*big.Int](batch, r.c, "allowance", owner, spender, id)
+}
+
 // IsOperator reports whether the spender can manage all of the owner's token IDs.
 func (r *ERC6909Reader) IsOperator(ctx context.Context, owner, spender common.Address) (bool, error) {
 	return contract.Call[bool](ctx, r.c, "isOperator", owner, spender)
+}
+
+// AddIsOperator queues a IsOperator read in the batch.
+func (r *ERC6909Reader) AddIsOperator(batch *evmkit.Multi, owner, spender common.Address) evmkit.MultiValue[bool] {
+	return contract.AddCall[bool](batch, r.c, "isOperator", owner, spender)
 }
 
 // ERC6909Writer enables ERC-6909 transfers and approvals.

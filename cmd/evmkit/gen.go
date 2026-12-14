@@ -15,10 +15,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/chains"
 	"github.com/bpradana/evmkit/contract"
 	"github.com/ethereum/go-ethereum/accounts/abi/abigen"
 	"github.com/spf13/cobra"
@@ -32,14 +35,17 @@ type bindingOutput struct {
 }
 
 type genOptions struct {
-	input string
-	dir   string
-	pkg   string
-	name  string
-	out   string
-	check bool
-	watch bool
-	geth  bool
+	input   string
+	address string
+	chain   string
+	rpc     string
+	dir     string
+	pkg     string
+	name    string
+	out     string
+	check   bool
+	watch   bool
+	geth    bool
 }
 
 func newGenCommand() *cobra.Command {
@@ -55,6 +61,9 @@ func newGenCommand() *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.input, "abi", "", "ABI JSON, Foundry/Hardhat artifact, or Solidity source")
+	flags.StringVar(&opts.address, "address", "", "Fetch the verified ABI for a deployed contract")
+	flags.StringVar(&opts.chain, "chain", "", "Chain preset or numeric chain ID for --address")
+	flags.StringVar(&opts.rpc, "rpc", os.Getenv("EVM_RPC"), "RPC URL for --address")
 	flags.StringVar(&opts.dir, "dir", "", "Generate one package per artifact found in a directory")
 	flags.StringVar(&opts.pkg, "pkg", "", "Generated Go package")
 	flags.StringVar(&opts.name, "type", "", "Go binding type name for --geth")
@@ -67,12 +76,16 @@ func newGenCommand() *cobra.Command {
 }
 
 func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
+	if opts.address != "" && (opts.input != "" || opts.dir != "" || opts.watch) {
+		return errors.New("gen: --address cannot be combined with --abi, --dir, or --watch")
+	}
+
 	if opts.dir != "" {
 		return generateDirectory(ctx, stderr, opts)
 	}
 
-	if opts.input == "" || !token.IsIdentifier(opts.pkg) {
-		return errors.New("gen requires --abi and a valid --pkg")
+	if (opts.input == "" && opts.address == "") || !token.IsIdentifier(opts.pkg) {
+		return errors.New("gen requires --abi or --address, and a valid --pkg")
 	}
 
 	if opts.check && opts.watch {
@@ -80,7 +93,11 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 	}
 
 	if opts.name == "" {
-		stem := strings.TrimSuffix(filepath.Base(opts.input), filepath.Ext(opts.input))
+		stem := opts.pkg
+		if opts.input != "" {
+			stem = strings.TrimSuffix(filepath.Base(opts.input), filepath.Ext(opts.input))
+		}
+
 		if stem != "" {
 			opts.name = strings.ToUpper(stem[:1]) + stem[1:]
 		}
@@ -93,7 +110,7 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 	var previous []byte
 
 	once := func() error {
-		src, err := os.ReadFile(opts.input)
+		src, err := generatorSource(ctx, opts)
 		if err != nil {
 			return err
 		}
@@ -154,7 +171,7 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 
 			if !bytes.Equal(existing, output.data) {
 				if opts.check {
-					return fmt.Errorf("%s is stale; run evmkit gen again", path)
+					return staleBinding(path, existing, output.data)
 				}
 
 				changed = append(changed, output)
@@ -192,6 +209,103 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 			}
 		}
 	}
+}
+
+func generatorSource(ctx context.Context, opts genOptions) ([]byte, error) {
+	if opts.address == "" {
+		return os.ReadFile(opts.input)
+	}
+
+	address, err := readAddress(opts.address)
+	if err != nil {
+		return nil, err
+	}
+
+	chain, err := generatorChain(opts.chain)
+	if err != nil {
+		return nil, err
+	}
+
+	options := []evmkit.Option{evmkit.WithChain(chain), evmkit.WithReadOnly()}
+	if opts.rpc != "" {
+		options = append(options, evmkit.WithRPC(opts.rpc))
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	client, err := evmkit.New(ctx, options...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	verified, err := contract.FetchVerifiedABI(ctx, client, address, contract.VerifiedABIOptions{
+		EtherscanKey: os.Getenv("ETHERSCAN_API_KEY"),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return verified.ABI, nil
+}
+
+func generatorChain(name string) (chains.Chain, error) {
+	if id, err := strconv.ParseUint(name, 10, 64); err == nil && id != 0 {
+		return chains.Lookup(id), nil
+	}
+
+	normalized := strings.NewReplacer("-", "", " ", "", "_", "").Replace(strings.ToLower(name))
+	known := map[string]uint64{
+		"ethereum":        1,
+		"base":            8453,
+		"arbitrum":        42161,
+		"arbitrumone":     42161,
+		"optimism":        10,
+		"scroll":          534352,
+		"polygon":         137,
+		"bsc":             56,
+		"avalanche":       43114,
+		"linea":           59144,
+		"zksync":          324,
+		"sepolia":         11155111,
+		"basesepolia":     84532,
+		"arbitrumsepolia": 421614,
+		"optimismsepolia": 11155420,
+		"hoodi":           560048,
+		"anvil":           31337,
+	}
+
+	id, ok := known[normalized]
+	if !ok {
+		return chains.Chain{}, fmt.Errorf("gen: --chain must be a supported preset or numeric chain ID, got %q", name)
+	}
+
+	return chains.Lookup(id), nil
+}
+
+func staleBinding(path string, existing, generated []byte) error {
+	before := strings.Split(string(existing), "\n")
+	after := strings.Split(string(generated), "\n")
+
+	for i := range max(len(before), len(after)) {
+		previous, next := "<end of file>", "<end of file>"
+		if i < len(before) {
+			previous = before[i]
+		}
+
+		if i < len(after) {
+			next = after[i]
+		}
+
+		if previous != next {
+			return fmt.Errorf("%s is stale at line %d; run evmkit gen again\n- %s\n+ %s", path, i+1, previous, next)
+		}
+	}
+
+	return fmt.Errorf("%s is stale; run evmkit gen again", path)
 }
 
 func generateDirectory(ctx context.Context, stderr io.Writer, opts genOptions) error {

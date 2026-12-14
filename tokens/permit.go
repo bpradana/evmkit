@@ -21,9 +21,10 @@ type PermitSignature struct {
 
 // SignPermit signs an EIP-2612 approval with the owner's wallet. It uses the
 // token's current nonce and domain separator. It submits no transaction.
-func (w *ERC20Writer) SignPermit(ctx context.Context, owner, spender common.Address, amount, deadline *big.Int) (PermitSignature, error) {
-	if owner == (common.Address{}) || owner != w.wallet.Address() {
-		return PermitSignature{}, errors.New("tokens: permit owner must be the wallet signer")
+func (w *ERC20Writer) SignPermit(ctx context.Context, spender common.Address, amount, deadline *big.Int) (PermitSignature, error) {
+	owner := w.wallet.Address()
+	if owner == (common.Address{}) {
+		return PermitSignature{}, evmkit.ErrNoSigner
 	}
 
 	if err := checkAmount(amount); err != nil {

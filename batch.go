@@ -2,7 +2,7 @@ package evmkit
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -119,7 +119,7 @@ func (b *autoBatcher) flush(ctx context.Context, queue []batchCall) {
 
 func checkResponse(response *Response, err error) (*Response, error) {
 	if err == nil && response == nil {
-		return nil, errors.New("evmkit: middleware returned a nil response")
+		return nil, fmt.Errorf("%w: middleware returned a nil response", ErrInvalidRPCResponse)
 	}
 
 	return response, err

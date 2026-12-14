@@ -1,6 +1,7 @@
 package evmkit_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -86,18 +87,11 @@ func TestTypedBlobTransaction(t *testing.T) {
 	}
 
 	sidecar := types.NewBlobTxSidecar(types.BlobSidecarVersion1, []kzg4844.Blob{blob}, []kzg4844.Commitment{commitment}, proofs)
-	tx := types.NewTx(&types.BlobTx{
-		ChainID:    uint256.NewInt(c.ChainID()),
-		GasTipCap:  uint256.NewInt(1_000_000_000),
-		GasFeeCap:  uint256.NewInt(3_000_000_000),
-		Gas:        21_000,
-		To:         chain.Account("bob").Address(),
-		BlobFeeCap: uint256.NewInt(3_000_000_000),
-		BlobHashes: sidecar.BlobHashes(),
-		Sidecar:    sidecar,
-	})
 
-	pending := wallet.SendTyped(t.Context(), tx)
+	pending := wallet.Send(t.Context(), evmkit.Tx{
+		To:          chain.Account("bob").Address(),
+		BlobSidecar: sidecar,
+	}, evmkit.Key("publish-blob"))
 	if err := pending.Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -107,5 +101,73 @@ func TestTypedBlobTransaction(t *testing.T) {
 	receipt, err := pending.Wait(t.Context())
 	if err != nil || receipt.Type != types.BlobTxType || receipt.BlobGasUsed == 0 {
 		t.Fatalf("blob receipt = %+v, %v", receipt, err)
+	}
+}
+
+type legacyParitySigner struct {
+	evmkit.Signer
+}
+
+func (s legacyParitySigner) SignHash(ctx context.Context, digest common.Hash) ([]byte, error) {
+	signature, err := s.Signer.SignHash(ctx, digest)
+	if err != nil {
+		return nil, err
+	}
+
+	signature[64] += 27
+
+	return signature, nil
+}
+
+func TestSendAllocatesSetCodeNonceAndChecksAuthorization(t *testing.T) {
+	chain := evmtest.New(t)
+	client := chain.Client()
+	wallet := client.WithSigner(legacyParitySigner{
+		Signer: chain.Account("alice"),
+	})
+	delegate := chain.Account("bob").Address()
+
+	auth, err := wallet.SignPendingSetCodeAuthorization(t.Context(), delegate, true)
+	if err != nil || auth.Nonce != 1 || auth.V > 1 {
+		t.Fatalf("authorization = %+v, %v", auth, err)
+	}
+
+	stale, err := wallet.SignSetCodeAuthorization(t.Context(), delegate, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx := evmkit.Tx{
+		To:                wallet.Address(),
+		AuthorizationList: []types.SetCodeAuthorization{stale},
+	}
+	if err := wallet.Send(t.Context(), tx).Err(); !errors.Is(err, evmkit.ErrNonceMismatch) {
+		t.Fatalf("stale authorization returned %v", err)
+	}
+
+	tx.AuthorizationList[0] = auth
+
+	pending := wallet.Send(t.Context(), tx, evmkit.Key("delegate"))
+	if err := pending.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	chain.Mine(1)
+
+	receipt, err := pending.Wait(t.Context())
+	if err != nil || receipt.Type != types.SetCodeTxType {
+		t.Fatalf("set-code receipt = %v, %v", receipt, err)
+	}
+
+	code, err := client.Code(t.Context(), wallet.Address())
+	if address, ok := types.ParseDelegation(code); err != nil || !ok || address != delegate {
+		t.Fatalf("delegation = %x, %v", code, err)
+	}
+
+	next := wallet.Send(t.Context(), evmkit.Tx{
+		To: delegate,
+	})
+	if err := next.Err(); err != nil || next.Nonce() != 2 {
+		t.Fatalf("follow-up nonce = %d, %v", next.Nonce(), err)
 	}
 }

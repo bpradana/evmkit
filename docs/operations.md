@@ -36,3 +36,5 @@ Use `Client.Config()` for effective client settings. Enable structured logging w
 For an uncertain broadcast, check the journal and wait on the existing hash. Reuse its payment key when retrying that same action. For a nonce backlog, inspect the journal before running `Wallet.Repair`. When a network transaction and a business record disagree, resolve the chain outcome before allocating another payment.
 
 Use the [error reference](errors.md) to classify failures, [journal recovery](journals.md#recover-after-an-interruption) for interrupted sends, and [event checkpoints](events.md#save-a-checkpoint) for consumers. For the tested release boundaries, see [implementation status](status.md).
+
+**Next** · [Production checklist](production.md)

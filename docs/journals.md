@@ -82,3 +82,5 @@ The stores keep finalized and superseded records available to resolve replacemen
 Reopen the same chain and journal with the same signing account. Use `wallet.Pending(ctx, paymentID)` to look up the stored payment and wait on its existing transaction. If a lookup is absent, reconcile it with the business record before deciding whether to submit.
 
 `Wallet.Repair` compares the journal with the account’s pending nonce. It can rebroadcast stored attempts and fill discovered nonce gaps with signed zero-value self-transfers. Run it with the intended chain, signer, and journal after reviewing those entries. [Recovery and replacements](transactions.md)
+
+**Next** · [Operations](operations.md)

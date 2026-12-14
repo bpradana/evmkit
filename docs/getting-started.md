@@ -43,3 +43,5 @@ Call `Client.ENS(ctx, "example.eth")` before passing the resolved address to bal
 ## Reuse and close the client
 
 Create one client per network and share it across requests and wallets. Use request-scoped contexts with deadlines. The per-attempt RPC timeout and the caller’s overall deadline serve different purposes. `Client.Close` cancels outstanding operations and waits for tracked work to exit. Close the client when the application shuts down. [Timeouts and lifecycle](configuration.md#timeouts-retries-and-lifecycle)
+
+**Next** · [Concepts](concepts.md)

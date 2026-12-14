@@ -3,6 +3,7 @@ package evmkit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"time"
@@ -15,7 +16,7 @@ import (
 // Pending loads the original journaled transaction associated with a key.
 func (w *Wallet) Pending(ctx context.Context, key string) (*Pending, error) {
 	if key == "" {
-		return nil, errors.New("evmkit: idempotency key is required")
+		return nil, ErrMissingKey
 	}
 
 	ctx, done, err := w.c.activity(ctx)
@@ -136,7 +137,7 @@ func (w *Wallet) sendRaw(ctx context.Context, tx *types.Transaction, from common
 	}
 
 	if tx == nil {
-		p.err = errors.New("evmkit: signed transaction is nil")
+		p.err = fmt.Errorf("%w: signed transaction is nil", ErrMissingTransaction)
 		return p
 	}
 
@@ -148,7 +149,7 @@ func (w *Wallet) sendRaw(ctx context.Context, tx *types.Transaction, from common
 
 	sender, err := types.Sender(types.LatestSignerForChainID(chain), tx)
 	if err != nil || sender != from {
-		p.err = errors.New("evmkit: raw transaction sender does not match wallet")
+		p.err = fmt.Errorf("%w: raw transaction sender does not match wallet", ErrSignerMismatch)
 		return p
 	}
 

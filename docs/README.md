@@ -22,3 +22,14 @@ Start with [one read request](getting-started.md) or run one of the [examples](e
 The generated [Go API reference](https://pkg.go.dev/github.com/bpradana/evmkit) contains exported types, signatures, and package comments.
 
 - [Advanced transactions and local testing](advanced.md) covers state overrides, Anvil forks, typed transactions, user operations, and OpenTelemetry.
+
+## Learn and troubleshoot
+
+- [Concepts](concepts.md)
+- [Compare ethclient, abigen, and evmkit](why-evmkit.md)
+- [Production checklist](production.md)
+- [Chain behavior](chains.md)
+- [Troubleshooting](troubleshooting.md)
+- [FAQ](faq.md)
+- [Glossary](glossary.md)
+- [Account abstraction and signed permissions](account-abstraction.md)

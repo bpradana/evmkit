@@ -1,6 +1,7 @@
 package evmkit
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -34,4 +35,23 @@ func MustAddress(s string) common.Address {
 	}
 
 	return addr
+}
+
+// Addr is a hexadecimal address or a normalized ENS name. Resolve converts it
+// to a common.Address before using it with a contract, wallet, or RPC call.
+type Addr string
+
+// Resolve validates hexadecimal addresses and resolves ENS names through the
+// client’s cached mainnet resolver. Hexadecimal addresses require no client.
+func (a Addr) Resolve(ctx context.Context, client *Client) (common.Address, error) {
+	value := string(a)
+	if common.IsHexAddress(value) || strings.HasPrefix(strings.ToLower(value), "0x") {
+		return ParseAddress(value)
+	}
+
+	if client == nil || !strings.Contains(value, ".") {
+		return common.Address{}, ErrInvalidAddress
+	}
+
+	return client.ENS(ctx, value)
 }

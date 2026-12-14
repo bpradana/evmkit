@@ -79,10 +79,7 @@ func TestAddBalanceOfReturnsTypedResult(t *testing.T) {
 	token := ERC20(client, common.HexToAddress("0x1234"))
 	batch := client.Multi(t.Context())
 
-	value, err := token.AddBalanceOf(batch, common.HexToAddress("0x456"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	value := token.AddBalanceOf(batch, common.HexToAddress("0x456"))
 
 	if _, err := value.Get(nil); err == nil {
 		t.Fatal("accepted a missing batch result")

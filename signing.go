@@ -1,9 +1,10 @@
 package evmkit
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"strings"
@@ -54,7 +55,7 @@ func (k *privateKey) SignHash(ctx context.Context, hash common.Hash) ([]byte, er
 func PrivateKey(hex string) (Signer, error) {
 	key, err := crypto.HexToECDSA(strings.TrimPrefix(hex, "0x"))
 	if err != nil {
-		return nil, errors.New("evmkit: expected a valid 32-byte hexadecimal private key")
+		return nil, fmt.Errorf("%w: expected a valid 32-byte hexadecimal private key", ErrInvalidPrivateKey)
 	}
 
 	return &privateKey{
@@ -66,11 +67,11 @@ func PrivateKey(hex string) (Signer, error) {
 func PrivateKeyFromEnv(name string) (Signer, error) {
 	value, ok := os.LookupEnv(name)
 	if !ok {
-		return nil, errors.New("evmkit: private key environment variable is unset")
+		return nil, fmt.Errorf("%w: private key environment variable is unset", ErrInvalidPrivateKey)
 	}
 
 	if err := os.Unsetenv(name); err != nil {
-		return nil, errors.New("evmkit: could not clear private key environment variable")
+		return nil, fmt.Errorf("%w: could not clear private key environment variable", ErrInvalidPrivateKey)
 	}
 
 	return PrivateKey(value)
@@ -102,7 +103,7 @@ func (w *Wallet) signHash(ctx context.Context, hash common.Hash) ([]byte, error)
 	}
 
 	if w.signer == nil {
-		return nil, errors.New("evmkit: wallet has no signer")
+		return nil, ErrNoSigner
 	}
 
 	ctx, done, err := w.c.activity(ctx)
@@ -120,18 +121,36 @@ func (w *Wallet) signTx(ctx context.Context, tx *types.Transaction) (*types.Tran
 	payload := scheme.Hash(tx)
 	txType := tx.Type()
 
+	var sidecar []byte
+
+	if txType == types.BlobTxType {
+		var err error
+
+		sidecar, err = encodeBlobSidecar(tx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	signed, err := w.signer.SignTx(ctx, tx, new(big.Int).Set(chain))
 	if err != nil {
 		return nil, err
 	}
 
 	if signed == nil || signed.ChainId().Cmp(chain) != 0 || signed.Type() != txType || scheme.Hash(signed) != payload {
-		return nil, errors.New("evmkit: signer changed transaction payload or chain")
+		return nil, ErrSignerChangedTransaction
+	}
+
+	if sidecar != nil {
+		got, err := encodeBlobSidecar(signed)
+		if err != nil || !bytes.Equal(got, sidecar) {
+			return nil, ErrInvalidBlobSidecar
+		}
 	}
 
 	from, err := types.Sender(scheme, signed)
 	if err != nil || from != w.Address() {
-		return nil, errors.New("evmkit: signed transaction sender does not match wallet")
+		return nil, fmt.Errorf("%w: signed transaction sender does not match wallet", ErrSignerMismatch)
 	}
 
 	return signed, nil

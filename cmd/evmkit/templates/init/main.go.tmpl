@@ -1,0 +1,40 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/chains"
+)
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	rpc := os.Getenv("EVM_RPC")
+	if rpc == "" {
+		log.Fatal("set EVM_RPC to an Ethereum mainnet endpoint")
+	}
+
+	client, err := evmkit.Dial(ctx, rpc,
+		evmkit.WithChain(chains.Ethereum()),
+		evmkit.WithReadOnly(),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	block, err := client.BlockNumber(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("Ethereum head:", block)
+}

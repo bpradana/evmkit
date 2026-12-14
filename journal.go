@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -126,7 +126,7 @@ func (j *MemoryJournal) Put(ctx context.Context, e Entry) error {
 	old, exists := account.entries[id]
 	if exists {
 		if !bytes.Equal(old.Signed, e.Signed) || old.Nonce != e.Nonce {
-			return errors.New("evmkit: journal hash collision")
+			return fmt.Errorf("%w: journal hash collision", ErrJournal)
 		}
 
 		if old.Key != "" && e.Key != "" && old.Key != e.Key {

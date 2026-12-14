@@ -38,6 +38,11 @@ func (r *ERC721Reader) BalanceOf(ctx context.Context, a common.Address) (*big.In
 	return contract.Call[*big.Int](ctx, r.c, "balanceOf", a)
 }
 
+// AddBalanceOf queues a BalanceOf read in the batch.
+func (r *ERC721Reader) AddBalanceOf(batch *evmkit.Multi, a common.Address) evmkit.MultiValue[*big.Int] {
+	return contract.AddCall[*big.Int](batch, r.c, "balanceOf", a)
+}
+
 // OwnerOf reads a token's owner.
 func (r *ERC721Reader) OwnerOf(ctx context.Context, id *big.Int) (common.Address, error) {
 	if err := checkAmount(id); err != nil {
@@ -47,6 +52,15 @@ func (r *ERC721Reader) OwnerOf(ctx context.Context, id *big.Int) (common.Address
 	return contract.Call[common.Address](ctx, r.c, "ownerOf", id)
 }
 
+// AddOwnerOf queues a OwnerOf read in the batch.
+func (r *ERC721Reader) AddOwnerOf(batch *evmkit.Multi, id *big.Int) evmkit.MultiValue[common.Address] {
+	if err := checkAmount(id); err != nil {
+		return evmkit.RejectedMultiValue[common.Address](err)
+	}
+
+	return contract.AddCall[common.Address](batch, r.c, "ownerOf", id)
+}
+
 // TokenURI reads a token's metadata URI.
 func (r *ERC721Reader) TokenURI(ctx context.Context, id *big.Int) (string, error) {
 	if err := checkAmount(id); err != nil {
@@ -54,6 +68,15 @@ func (r *ERC721Reader) TokenURI(ctx context.Context, id *big.Int) (string, error
 	}
 
 	return contract.Call[string](ctx, r.c, "tokenURI", id)
+}
+
+// AddTokenURI queues a TokenURI read in the batch.
+func (r *ERC721Reader) AddTokenURI(batch *evmkit.Multi, id *big.Int) evmkit.MultiValue[string] {
+	if err := checkAmount(id); err != nil {
+		return evmkit.RejectedMultiValue[string](err)
+	}
+
+	return contract.AddCall[string](batch, r.c, "tokenURI", id)
 }
 
 // ERC721Writer enables ERC-721 transfers and approvals.

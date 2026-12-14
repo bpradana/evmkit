@@ -118,19 +118,19 @@ func Call[T any](ctx context.Context, c *Contract, method string, args ...any) (
 
 // AddCall queues a typed contract read in a Multicall batch. Use the returned
 // value with the results of Multi.Do to decode the output.
-func AddCall[T any](batch *evmkit.Multi, c *Contract, method string, args ...any) (evmkit.MultiValue[T], error) {
+func AddCall[T any](batch *evmkit.Multi, c *Contract, method string, args ...any) evmkit.MultiValue[T] {
 	if m, ok := c.abi.Methods[method]; !ok || !m.IsConstant() {
-		return evmkit.MultiValue[T]{}, fmt.Errorf("contract: %q is not a read method", method)
+		return evmkit.RejectedMultiValue[T](fmt.Errorf("contract: %q is not a read method", method))
 	}
 
 	data, err := c.Pack(method, args...)
 	if err != nil {
-		return evmkit.MultiValue[T]{}, err
+		return evmkit.RejectedMultiValue[T](err)
 	}
 
 	return evmkit.AddMulti(batch, c.Address(), data, func(output []byte) (T, error) {
 		return Decode[T](c, method, output)
-	}), nil
+	})
 }
 
 // CallAt executes a method at a selected block and decodes its result as T.

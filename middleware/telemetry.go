@@ -14,14 +14,11 @@ import (
 )
 
 // Telemetry supplies RPC instrumentation and routing callbacks.
-type Telemetry struct {
-	RPC   evmkit.Middleware
-	Hooks evmkit.Hooks
-}
+type Telemetry = evmkit.Telemetry
 
 // OpenTelemetry creates spans and instruments RPC requests, latency, retries,
-// failovers, and acknowledged sends. Install RPC as endpoint middleware to
-// record individual provider attempts with their hostnames.
+// failovers, and acknowledged sends. Pass the result to evmkit.WithTelemetry to
+// instrument individual provider attempts.
 func OpenTelemetry(tracer trace.Tracer, meter metric.Meter) (Telemetry, error) {
 	var result Telemetry
 

@@ -1,7 +1,10 @@
 package tokens
 
 import (
+	"context"
+	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/bpradana/evmkit"
@@ -33,7 +36,7 @@ func TestSignPermitRecoversOwner(t *testing.T) {
 	writer := ERC20(c, token).WithWallet(c.WithSigner(owner))
 	amount, deadline := big.NewInt(17), big.NewInt(1_700_000_000)
 
-	sig, err := writer.SignPermit(t.Context(), owner.Address(), spender, amount, deadline)
+	sig, err := writer.SignPermit(t.Context(), spender, amount, deadline)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,10 +47,6 @@ func TestSignPermitRecoversOwner(t *testing.T) {
 	encoded := append(sig.R[:], sig.S[:]...)
 	encoded = append(encoded, sig.V)
 	assertPermitSigner(t, owner.Address(), domain, body, encoded)
-
-	if _, err := writer.SignPermit(t.Context(), spender, owner.Address(), amount, deadline); err == nil {
-		t.Fatal("signed a permit for the wrong owner")
-	}
 }
 
 func assertPermitSigner(t *testing.T, want common.Address, domain common.Hash, body, signature []byte) {
@@ -66,4 +65,38 @@ func assertPermitSigner(t *testing.T, want common.Address, domain common.Hash, b
 	if err != nil || crypto.PubkeyToAddress(*pub) != want {
 		t.Fatalf("recovery = %v, %v; want %s", pub, err, want)
 	}
+}
+
+func ExampleERC20Writer_SignPermit() {
+	ctx := context.Background()
+	rpc := new(evmtest.FakeRPC)
+	rpc.On("eth_chainId").Return("0x539")
+	rpc.On("eth_call").Return(common.Hash{}.Hex())
+	rpc.On("eth_call").Return(common.HexToHash("0x1234").Hex())
+
+	client, err := evmkit.Dial(ctx, "https://rpc.example", evmkit.WithTransport(rpc))
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	// Public test key. Use your configured signer for an actual approval.
+	owner, err := evmkit.PrivateKey(strings.Repeat("01", 32))
+	if err != nil {
+		panic(err)
+	}
+
+	writer := ERC20(client, common.HexToAddress("0x1234")).WithWallet(client.WithSigner(owner))
+	deadline := big.NewInt(4_000_000_000)
+	spender := common.HexToAddress("0x5678")
+
+	signature, err := writer.SignPermit(ctx, spender, big.NewInt(1_000_000), deadline)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(signature.V == 27 || signature.V == 28)
+	// Output: true
 }

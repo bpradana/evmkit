@@ -24,16 +24,24 @@ type AnvilConfig struct {
 	Binary    string
 	ForkURL   string
 	ForkBlock *uint64
+	// ForkCacheDir stores upstream RPC state for a pinned fork.
+	ForkCacheDir string
+	// ForkOffline serves cached state and fails any upstream cache miss.
+	ForkOffline bool
 }
 
 // Anvil is a local process with its own EVM RPC endpoint.
 type Anvil struct {
-	client    *evmkit.Client
-	process   *exec.Cmd
-	done      chan struct{}
-	exitErr   error
-	closeOnce sync.Once
-	closeErr  error
+	t          testing.TB
+	accounts   map[string]Account
+	funding    sync.Mutex
+	client     *evmkit.Client
+	process    *exec.Cmd
+	done       chan struct{}
+	exitErr    error
+	closeOnce  sync.Once
+	closeErr   error
+	closeCache func() error
 }
 
 // NewAnvil starts a local Anvil node and registers test cleanup.
@@ -44,6 +52,8 @@ func NewAnvil(t testing.TB, cfg AnvilConfig) *Anvil {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	node.t = t
 
 	t.Cleanup(func() {
 		_ = node.Close()
@@ -64,6 +74,30 @@ func StartAnvil(ctx context.Context, cfg AnvilConfig) (*Anvil, error) {
 		binary = "anvil"
 	}
 
+	if cfg.ForkOffline && cfg.ForkCacheDir == "" {
+		return nil, errors.New("evmtest: offline fork requires a cache directory")
+	}
+
+	forkURL := cfg.ForkURL
+
+	var closeCache func() error
+
+	if cfg.ForkCacheDir != "" {
+		var err error
+
+		forkURL, closeCache, err = startForkCache(cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	ready := false
+	defer func() {
+		if !ready && closeCache != nil {
+			_ = closeCache()
+		}
+	}()
+
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -72,8 +106,12 @@ func StartAnvil(ctx context.Context, cfg AnvilConfig) (*Anvil, error) {
 	address := listener.Addr().(*net.TCPAddr)
 
 	args := []string{"--host", "127.0.0.1", "--port", strconv.Itoa(address.Port), "--chain-id", "31337", "--silent"}
-	if cfg.ForkURL != "" {
-		args = append(args, "--fork-url", cfg.ForkURL)
+	if forkURL != "" {
+		args = append(args, "--fork-url", forkURL)
+	}
+
+	if closeCache != nil {
+		args = append(args, "--no-storage-caching")
 	}
 
 	if cfg.ForkBlock != nil {
@@ -90,8 +128,9 @@ func StartAnvil(ctx context.Context, cfg AnvilConfig) (*Anvil, error) {
 	}
 
 	node := &Anvil{
-		process: process,
-		done:    make(chan struct{}),
+		process:  process,
+		accounts: make(map[string]Account),
+		done:     make(chan struct{}),
 	}
 	go func() {
 		node.exitErr = process.Wait()
@@ -120,6 +159,8 @@ func StartAnvil(ctx context.Context, cfg AnvilConfig) (*Anvil, error) {
 
 			if err == nil {
 				node.client = client
+				node.closeCache = closeCache
+				ready = true
 
 				return node, nil
 			}
@@ -132,6 +173,51 @@ func (a *Anvil) Client() *evmkit.Client {
 	return a.client
 }
 
+// Account returns the same deterministic funded signer as Chain.Account.
+func (a *Anvil) Account(name string) Account {
+	a.funding.Lock()
+	defer a.funding.Unlock()
+
+	if account, ok := a.accounts[name]; ok {
+		return account
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	account := fixture(name)
+	if err := a.SetBalance(ctx, account.Address(), fixtureBalance(name)); err != nil {
+		a.fail(err)
+	}
+
+	a.accounts[name] = account
+
+	return account
+}
+
+// Mine produces n blocks on Anvil.
+func (a *Anvil) Mine(n int) {
+	if n <= 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := a.client.RPC().CallContext(ctx, nil, "anvil_mine", hexutil.EncodeUint64(uint64(n))); err != nil {
+		a.fail(err)
+	}
+}
+
+func (a *Anvil) fail(err error) {
+	if a.t != nil {
+		a.t.Helper()
+		a.t.Fatal(err)
+	}
+
+	panic(err)
+}
+
 // Close closes the client and stops the local process.
 func (a *Anvil) Close() error {
 	a.closeOnce.Do(func() {
@@ -142,6 +228,10 @@ func (a *Anvil) Close() error {
 		if a.process != nil {
 			_ = a.process.Process.Kill()
 			<-a.done
+		}
+
+		if a.closeCache != nil {
+			a.closeErr = errors.Join(a.closeErr, a.closeCache())
 		}
 	})
 

@@ -1,0 +1,14 @@
+EVMKIT ?= go run github.com/bpradana/evmkit/cmd/evmkit@v0.3.0
+
+.PHONY: test bindings gen gen-check
+
+test:
+	go test ./...
+
+bindings: gen
+
+gen:
+	$(EVMKIT) gen --abi token.abi.json --pkg token --out bindings/token
+
+gen-check:
+	$(EVMKIT) gen --abi token.abi.json --pkg token --out bindings/token --check

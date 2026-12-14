@@ -21,6 +21,12 @@ type Tx struct {
 	MaxPriorityFee *big.Int
 	GasPrice       *big.Int
 	AccessList     types.AccessList
+	// AuthorizationList selects EIP-7702 when populated.
+	AuthorizationList []types.SetCodeAuthorization
+	// BlobSidecar selects EIP-4844 and supplies its blob data and proofs.
+	BlobSidecar *types.BlobTxSidecar
+	// MaxFeePerBlobGas defaults to twice the current blob base fee.
+	MaxFeePerBlobGas *big.Int
 }
 
 // SimResult contains the return data and estimated gas from simulation.
@@ -106,6 +112,7 @@ type txOptions struct {
 	noEstimate bool
 	noSimulate bool
 	all        bool
+	matchNonce *uint64
 }
 
 // TxOption changes policy for one transaction.
@@ -183,6 +190,11 @@ func (w *Wallet) Send(ctx context.Context, tx Tx, opts ...TxOption) *Pending {
 	return w.submit(ctx, tx, false, true, options(opts))
 }
 
+// SendAndWait submits a transaction and waits using the client's confirmations.
+func (w *Wallet) SendAndWait(ctx context.Context, tx Tx, opts ...TxOption) (*Receipt, error) {
+	return w.Send(ctx, tx, opts...).Wait(ctx)
+}
+
 // Deploy submits bytecode with optional pre-encoded ABI constructor arguments.
 //
 // Deprecated: use DeployCode to pass initialization code and transaction options
@@ -198,7 +210,7 @@ func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pend
 	if len(bytecode) == 0 {
 		return &Pending{
 			w:   w,
-			err: errors.New("evmkit: contract bytecode is empty"),
+			err: ErrMissingBytecode,
 		}
 	}
 
@@ -215,7 +227,7 @@ func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pend
 		default:
 			return &Pending{
 				w:   w,
-				err: errors.New("evmkit: ABI-pack constructor arguments before Deploy"),
+				err: ErrInvalidConstructorArgs,
 			}
 		}
 	}
@@ -236,7 +248,7 @@ func (w *Wallet) DeployCode(ctx context.Context, initCode []byte, opts ...TxOpti
 	if len(initCode) == 0 {
 		return &Pending{
 			w:   w,
-			err: errors.New("evmkit: contract bytecode is empty"),
+			err: ErrMissingBytecode,
 		}
 	}
 
@@ -265,7 +277,7 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 	}
 
 	if w.signer == nil {
-		return fail(errors.New("evmkit: wallet has no signer"))
+		return fail(ErrNoSigner)
 	}
 
 	if !deploy && tx.To == (common.Address{}) {
@@ -273,7 +285,7 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 	}
 
 	if tx.Value != nil && (tx.Value.Sign() < 0 || tx.Value.BitLen() > 256) {
-		return fail(errors.New("evmkit: value must fit uint256"))
+		return fail(ErrInvalidValue)
 	}
 
 	ctx, done, err := w.c.activity(ctx)
@@ -299,7 +311,7 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 
 		inTx, ok = w.c.journal.(TransactionalJournal)
 		if broadcast || dry || !ok || w.c.nonce != nil {
-			return fail(errors.New("evmkit: InTx requires Prepare, a transactional journal, and local nonce allocation"))
+			return fail(ErrInvalidJournalTransaction)
 		}
 	}
 
@@ -363,6 +375,11 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		}
 	}
 
+	tx, err = w.typedFields(ctx, tx, o)
+	if err != nil {
+		return fail(err)
+	}
+
 	call := txCall(from, tx, deploy)
 	if dry || *w.c.cfg.Simulate && !o.noSimulate {
 		if _, err = w.simulate(ctx, call); err != nil {
@@ -380,6 +397,10 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		return fail(err)
 	}
 
+	if tx.isTyped() && fees.GasPrice != nil {
+		return fail(ErrInvalidTypedTx)
+	}
+
 	nonce, managed, err := w.reserve(ctx, state, from, o, dry, broadcast)
 	if err != nil {
 		return fail(err)
@@ -391,6 +412,14 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		defer func() {
 			w.c.nonce.Done(from, nonce, signed)
 		}()
+	}
+
+	if o.matchNonce != nil && *o.matchNonce != nonce {
+		return fail(ErrNonceMismatch)
+	}
+
+	if err := w.validateAuthorizations(tx.AuthorizationList, nonce); err != nil {
+		return fail(err)
 	}
 
 	unsigned := w.transaction(tx, call.To, gas, fees, nonce)
@@ -459,7 +488,12 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		}
 
 		p.err = w.broadcast(ctx, p, o.all)
-		for i := 0; errors.Is(p.err, ErrUnderpriced) && !errors.Is(p.err, ErrBroadcastUnknown) && i < w.c.cfg.Gas.MaxBumps; i++ {
+
+		if len(tx.AuthorizationList) > 0 {
+			state.initialized = false
+		}
+
+		for i := 0; p.tx.Type() <= types.DynamicFeeTxType && errors.Is(p.err, ErrUnderpriced) && !errors.Is(p.err, ErrBroadcastUnknown) && i < w.c.cfg.Gas.MaxBumps; i++ {
 			next, err := p.replaceLocked(ctx, state, false, bumpOptions{
 				percent: w.c.cfg.Gas.FeeBump,
 			})

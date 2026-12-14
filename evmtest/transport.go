@@ -100,6 +100,12 @@ func (t *chainTransport) call(ctx context.Context, r request) (any, error) {
 	case "eth_blockNumber":
 		v, err := c.BlockNumber(ctx)
 		return hexutil.Uint64(v), err
+	case "eth_blobBaseFee":
+		v, err := c.(interface {
+			BlobBaseFee(context.Context) (*big.Int, error)
+		}).BlobBaseFee(ctx)
+
+		return (*hexutil.Big)(v), err
 	case "eth_gasPrice":
 		v, err := c.SuggestGasPrice(ctx)
 		return (*hexutil.Big)(v), err
@@ -157,21 +163,27 @@ func (t *chainTransport) call(ctx context.Context, r request) (any, error) {
 			Gas                  hexutil.Uint64
 			Input                hexutil.Bytes
 			AccessList           types.AccessList
+			BlobVersionedHashes  []common.Hash
+			MaxFeePerBlobGas     *hexutil.Big
+			AuthorizationList    []types.SetCodeAuthorization
 		}
 		if err := param(0, &m); err != nil {
 			return nil, err
 		}
 
 		msg := ethereum.CallMsg{
-			From:       m.From,
-			To:         m.To,
-			Value:      (*big.Int)(m.Value),
-			GasPrice:   (*big.Int)(m.GasPrice),
-			GasFeeCap:  (*big.Int)(m.MaxFeePerGas),
-			GasTipCap:  (*big.Int)(m.MaxPriorityFeePerGas),
-			Gas:        uint64(m.Gas),
-			Data:       m.Input,
-			AccessList: m.AccessList,
+			From:              m.From,
+			To:                m.To,
+			Value:             (*big.Int)(m.Value),
+			GasPrice:          (*big.Int)(m.GasPrice),
+			GasFeeCap:         (*big.Int)(m.MaxFeePerGas),
+			GasTipCap:         (*big.Int)(m.MaxPriorityFeePerGas),
+			Gas:               uint64(m.Gas),
+			Data:              m.Input,
+			AccessList:        m.AccessList,
+			BlobHashes:        m.BlobVersionedHashes,
+			BlobGasFeeCap:     (*big.Int)(m.MaxFeePerBlobGas),
+			AuthorizationList: m.AuthorizationList,
 		}
 		if r.Method == "eth_estimateGas" {
 			v, err := c.EstimateGas(ctx, msg)

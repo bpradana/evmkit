@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -64,7 +65,7 @@ func (c *Client) SimulateV1(ctx context.Context, opts SimulationOptions, at ...B
 	}
 
 	if len(opts.Blocks) == 0 {
-		return nil, errors.New("evmkit: simulation requires at least one block")
+		return nil, ErrInvalidSimulation
 	}
 
 	type block struct {
@@ -122,7 +123,7 @@ func (w *Wallet) SimulateWithOverrides(ctx context.Context, tx Tx, overrides Cal
 	}
 
 	if len(blocks) != 1 || len(blocks[0].Calls) != 1 {
-		return nil, errors.New("evmkit: invalid single-call simulation result")
+		return nil, fmt.Errorf("%w: invalid single-call simulation result", ErrInvalidRPCResponse)
 	}
 
 	call := blocks[0].Calls[0]

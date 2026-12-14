@@ -12,6 +12,9 @@ type Chain struct {
 	RPC           []string
 	Explorer      string
 	Multicall3    string
+	Permit2       string
+	EntryPointV07 string
+	EntryPointV08 string
 	Confirmations uint64
 	ENSChainID    uint64
 	L1FeeModel    string
@@ -116,6 +119,17 @@ func Anvil() Chain {
 // Lookup returns known metadata or a generic preset for id.
 func Lookup(id uint64) Chain {
 	c := Custom(id, "EVM", "ETH")
+	switch id {
+	case 1, 10, 56, 137, 8453, 42161, 43114:
+		c.Permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3"
+	}
+
+	switch id {
+	case 1, 10, 56, 137, 8453, 42161, 43114, 11155111:
+		c.EntryPointV07 = "0x0000000071727De22E5E9d8BAf0edAc6f37da032"
+		c.EntryPointV08 = "0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108"
+	}
+
 	switch id {
 	case 1:
 		c.Name, c.RPC, c.Explorer, c.BlockTime, c.Confirmations = "Ethereum", []string{"https://ethereum-rpc.publicnode.com"}, "https://etherscan.io", 12*time.Second, 2

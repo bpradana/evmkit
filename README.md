@@ -60,6 +60,46 @@ func main() {
 }
 ```
 
+## Send a payment locally
+
+Save this test in your Go module and run `go test`. The simulated chain supplies funded test accounts and mines blocks on demand.
+
+```go
+package payments
+
+import (
+	"testing"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/evmtest"
+	"github.com/bpradana/evmkit/units"
+)
+
+func TestSendPayment(t *testing.T) {
+	chain := evmtest.New(t)
+	alice := chain.Client().WithSigner(chain.Account("alice"))
+	bob := chain.Account("bob").Address()
+
+	payment := alice.Send(t.Context(), evmkit.Tx{
+		To:    bob,
+		Value: units.Ether("1"),
+	})
+	if err := payment.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	chain.Mine(1)
+
+	if _, err := payment.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	evmtest.AssertBalance(t, chain, bob, units.Ether("10001"))
+}
+```
+
+The [payments example](docs/examples/payments/payment_test.go) also tests recovery after a provider accepts the payment but loses the response. [Compare the same write in ethclient, abigen, and evmkit](docs/why-evmkit.md).
+
 ## Examples
 
 - [Recover a payment after a lost RPC response](docs/examples/payments/payment_test.go)

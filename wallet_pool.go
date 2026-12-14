@@ -2,7 +2,7 @@ package evmkit
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"math/big"
 	"sync"
 
@@ -35,7 +35,7 @@ func NewWalletPool(c *Client, signers ...Signer) *WalletPool {
 // signers available for retries and coordinate membership across clients.
 func (p *WalletPool) Send(ctx context.Context, tx Tx, opts ...TxOption) *Pending {
 	if len(p.wallets) == 0 {
-		return Failed(errors.New("evmkit: wallet pool has no signers"))
+		return Failed(fmt.Errorf("%w: wallet pool has no signers", ErrNoSigner))
 	}
 
 	o := options(opts)

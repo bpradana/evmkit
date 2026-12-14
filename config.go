@@ -96,6 +96,7 @@ type settings struct {
 	inner     map[string][]Middleware
 	backoff   Backoff
 	hooks     Hooks
+	telemetry []Telemetry
 }
 
 // Option sets a client configuration value or dependency.
@@ -296,6 +297,13 @@ func WithMiddleware(mw ...Middleware) Option {
 func WithEndpointMiddleware(endpoint string, mw ...Middleware) Option {
 	return func(s *settings) {
 		s.inner[endpoint] = append(s.inner[endpoint], mw...)
+	}
+}
+
+// WithTelemetry instruments every endpoint and adds callbacks alongside WithHooks.
+func WithTelemetry(t Telemetry) Option {
+	return func(s *settings) {
+		s.telemetry = append(s.telemetry, t)
 	}
 }
 

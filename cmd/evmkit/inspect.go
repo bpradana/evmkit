@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/bpradana/evmkit"
-	"github.com/bpradana/evmkit/contract"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -143,39 +143,23 @@ func inspectTx(ctx context.Context, out io.Writer, hashArg, endpoint, abiPath st
 		result["receipt"] = receipt
 	}
 
-	if abiPath != "" && len(tx.Data()) >= 4 {
-		file, err := os.Open(abiPath)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			_ = file.Close()
-		}()
-
-		spec, err := contract.ParseABI(file)
+	var spec abi.ABI
+	if abiPath != "" {
+		spec, err = readABI(abiPath)
 		if err != nil {
 			return err
 		}
 
-		method, err := spec.MethodById(tx.Data()[:4])
-		if err != nil {
-			return err
-		}
-
-		inputs, err := method.Inputs.Unpack(tx.Data()[4:])
-		if err != nil {
-			return err
-		}
-
-		result["method"], result["arguments"] = method.Sig, inputs
+		addCallDetails(result, tx.Data(), spec)
 	}
 
 	if trace {
-		var trace json.RawMessage
+		var trace traceFrame
 		if err := c.RPC().CallContext(ctx, &trace, "debug_traceTransaction", hash, map[string]string{"tracer": "callTracer"}); err != nil {
 			return err
 		}
 
+		trace.annotate(tx.To(), spec)
 		result["trace"] = trace
 	}
 
@@ -183,4 +167,57 @@ func inspectTx(ctx context.Context, out io.Writer, hashArg, endpoint, abiPath st
 	output.SetIndent("", "  ")
 
 	return output.Encode(result)
+}
+
+// traceFrame models the nested callTracer response.
+type traceFrame struct {
+	Type         string          `json:"type"`
+	From         common.Address  `json:"from"`
+	To           *common.Address `json:"to,omitempty"`
+	Input        hexutil.Bytes   `json:"input"`
+	Output       hexutil.Bytes   `json:"output,omitempty"`
+	Gas          hexutil.Uint64  `json:"gas"`
+	GasUsed      hexutil.Uint64  `json:"gasUsed"`
+	Value        *hexutil.Big    `json:"value,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	RevertReason string          `json:"revertReason,omitempty"`
+	Method       string          `json:"method,omitempty"`
+	Arguments    []any           `json:"arguments,omitempty"`
+	Calls        []traceFrame    `json:"calls,omitempty"`
+}
+
+func (f *traceFrame) annotate(target *common.Address, spec abi.ABI) {
+	if f.To != nil && target != nil && *f.To == *target {
+		f.Method, f.Arguments = callDetails(f.Input, spec)
+	}
+
+	if f.Error != "" && f.RevertReason == "" {
+		f.RevertReason, _ = abi.UnpackRevert(f.Output)
+	}
+
+	for i := range f.Calls {
+		f.Calls[i].annotate(target, spec)
+	}
+}
+
+func addCallDetails(result map[string]any, input []byte, spec abi.ABI) {
+	if method, arguments := callDetails(input, spec); method != "" {
+		result["method"] = method
+		result["arguments"] = arguments
+	}
+}
+
+func callDetails(input []byte, spec abi.ABI) (string, []any) {
+	if len(input) < 4 {
+		return "", nil
+	}
+
+	method, err := spec.MethodById(input[:4])
+	if err != nil {
+		return "", nil
+	}
+
+	values, _ := method.Inputs.Unpack(input[4:])
+
+	return method.Sig, values
 }

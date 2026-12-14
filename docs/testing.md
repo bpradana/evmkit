@@ -2,6 +2,12 @@
 
 Use `evmtest.New(t)` to start a local EVM in the Go test process. Each test chain has its own client and state. `Account(name)` provides a deterministic test signer, and the test owns the chain’s cleanup. Block production is manual so tests can control when transactions are included.
 
+| Backend | Use it for |
+| --- | --- |
+| Simulated chain | Fast, isolated wallet and contract tests with controllable mining |
+| Anvil | Forks, real deployed contracts, impersonation, storage overrides, and Foundry scripts |
+| FakeRPC or RPC replay | Deterministic provider behavior, malformed responses, batching, and error handling |
+
 ## Test a send through inclusion
 
 ```go
@@ -47,3 +53,22 @@ go test ./...
 ```
 
 To run evmkit’s published examples, follow the [scratch module setup](examples/README.md#prepare-a-module-for-test-examples). For evmkit’s own CI and adapter suites, see the [contribution guide](../CONTRIBUTING.md).
+
+## Gas snapshots
+
+Call `evmtest.GasSnapshot(t).Check("token-transfer", receipt)` after waiting for a real test transaction. Create the baseline with `EVMKIT_UPDATE_GAS=1 go test ./...` and commit the JSON file under `testdata/gas`. Subsequent runs fail if the gas usage increases. Keep the hardfork and fork height fixed for the comparison.
+
+Anvil also exposes `Account("alice")` and `Mine(n)`, so wallet tests can share the account setup, `AssertBalance`, and `AssertTokenBalance` with the simulated chain. Pass a receipt and a decoder to `AssertEmitted` when the test needs to verify an event without polling the network.
+
+
+## Record and replay RPCs
+
+Pass `evmtest.RecordRPC(nil)` to `WithTransport` to capture an HTTP JSON-RPC test run. Serialize `recorder.Records()` to a fixture with `encoding/json`. In CI, load the fixture and use `evmtest.ReplayRPC(records)` as the transport. Replay matches the methods and parameters in order and rewrites request IDs for the current run. Use `Remaining()` to verify that the test consumed the whole recording.
+
+Capture read-only sessions against a pinned block when possible and review request and response bodies before committing a recording. Bodies can contain signed transactions or private application data. [Batch replay test](../evmtest/replay_test.go)
+
+## Cache state for an Anvil fork
+
+Use a fixed `ForkBlock` and set `AnvilConfig.ForkCacheDir` for the first run. The helper caches upstream JSON-RPC reads on disk, scoped by upstream URL and fork height. On later runs set `ForkOffline: true` with the same fork configuration. Captured reads stay local, and a missing read returns an error identifying the RPC method. The cache contains the state exercised by the first test, so rerun online when a new test needs additional state.
+
+**Next** · [Troubleshooting](troubleshooting.md)

@@ -7,22 +7,30 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 )
 
 func txCall(from common.Address, tx Tx, deploy bool) Call {
 	call := Call{
-		From:       from,
-		Value:      tx.Value,
-		Data:       tx.Data,
-		Gas:        tx.Gas,
-		GasPrice:   tx.GasPrice,
-		GasFeeCap:  tx.MaxFee,
-		GasTipCap:  tx.MaxPriorityFee,
-		AccessList: tx.AccessList,
+		From:              from,
+		Value:             tx.Value,
+		Data:              tx.Data,
+		Gas:               tx.Gas,
+		GasPrice:          tx.GasPrice,
+		GasFeeCap:         tx.MaxFee,
+		GasTipCap:         tx.MaxPriorityFee,
+		AccessList:        tx.AccessList,
+		AuthorizationList: tx.AuthorizationList,
+		BlobGasFeeCap:     tx.MaxFeePerBlobGas,
 	}
+	if tx.BlobSidecar != nil {
+		call.BlobHashes = tx.BlobSidecar.BlobHashes()
+	}
+
 	if !deploy {
 		call.To = &tx.To
 	}
@@ -41,7 +49,16 @@ func payloadID(tx Tx, deploy bool) (common.Hash, error) {
 		to = tx.To[:]
 	}
 
-	raw, err := rlp.EncodeToBytes([]any{to, value, tx.Data, tx.AccessList})
+	fields := []any{to, value, tx.Data, tx.AccessList}
+	if tx.AuthorizationList != nil {
+		fields = append(fields, uint8(types.SetCodeTxType), tx.AuthorizationList)
+	}
+
+	if tx.BlobSidecar != nil {
+		fields = append(fields, uint8(types.BlobTxType), tx.BlobSidecar.BlobHashes())
+	}
+
+	raw, err := rlp.EncodeToBytes(fields)
 	if err != nil {
 		return common.Hash{}, err
 	}
@@ -56,6 +73,38 @@ func (w *Wallet) transaction(tx Tx, to *common.Address, gas uint64, fees Fees, n
 	}
 
 	chain := new(big.Int).SetUint64(w.c.ChainID())
+
+	switch {
+	case tx.AuthorizationList != nil:
+		return types.NewTx(&types.SetCodeTx{
+			ChainID:    uint256.MustFromBig(chain),
+			Nonce:      nonce,
+			To:         *to,
+			Value:      uint256.MustFromBig(value),
+			Data:       tx.Data,
+			Gas:        gas,
+			GasFeeCap:  uint256.MustFromBig(fees.MaxFee),
+			GasTipCap:  uint256.MustFromBig(fees.MaxPriorityFee),
+			AccessList: tx.AccessList,
+			AuthList:   tx.AuthorizationList,
+		})
+	case tx.BlobSidecar != nil:
+		return types.NewTx(&types.BlobTx{
+			ChainID:    uint256.MustFromBig(chain),
+			Nonce:      nonce,
+			To:         *to,
+			Value:      uint256.MustFromBig(value),
+			Data:       tx.Data,
+			Gas:        gas,
+			GasFeeCap:  uint256.MustFromBig(fees.MaxFee),
+			GasTipCap:  uint256.MustFromBig(fees.MaxPriorityFee),
+			AccessList: tx.AccessList,
+			BlobFeeCap: uint256.MustFromBig(tx.MaxFeePerBlobGas),
+			BlobHashes: tx.BlobSidecar.BlobHashes(),
+			Sidecar:    tx.BlobSidecar,
+		})
+	}
+
 	if fees.GasPrice == nil {
 		return types.NewTx(&types.DynamicFeeTx{
 			ChainID:    chain,
@@ -93,13 +142,62 @@ func (w *Wallet) transaction(tx Tx, to *common.Address, gas uint64, fees Fees, n
 	})
 }
 
+func (tx Tx) isTyped() bool {
+	return tx.AuthorizationList != nil || tx.BlobSidecar != nil
+}
+
+func (w *Wallet) typedFields(ctx context.Context, tx Tx, opts txOptions) (Tx, error) {
+	if tx.AuthorizationList != nil {
+		if len(tx.AuthorizationList) == 0 {
+			return Tx{}, ErrMissingAuthorizations
+		}
+
+		if tx.BlobSidecar != nil {
+			return Tx{}, ErrInvalidTypedTx
+		}
+	}
+
+	if tx.isTyped() {
+		if opts.legacy || tx.GasPrice != nil || tx.To == (common.Address{}) || tx.Value != nil && (tx.Value.Sign() < 0 || tx.Value.BitLen() > 256) {
+			return Tx{}, ErrInvalidTypedTx
+		}
+	}
+
+	if tx.BlobSidecar == nil {
+		if tx.MaxFeePerBlobGas != nil {
+			return Tx{}, ErrInvalidBlobSidecar
+		}
+
+		return tx, nil
+	}
+
+	if err := validateBlobSidecar(tx.BlobSidecar); err != nil {
+		return Tx{}, err
+	}
+
+	if tx.MaxFeePerBlobGas == nil {
+		var fee hexutil.Big
+		if err := w.c.RPC().CallContext(ctx, &fee, "eth_blobBaseFee"); err != nil {
+			return Tx{}, err
+		}
+
+		tx.MaxFeePerBlobGas = new(big.Int).Lsh((*big.Int)(&fee), 1)
+	}
+
+	if tx.MaxFeePerBlobGas.Sign() < 0 || tx.MaxFeePerBlobGas.BitLen() > 256 {
+		return Tx{}, ErrInvalidTypedTx
+	}
+
+	return tx, w.c.checkFeeCap(tx.MaxFeePerBlobGas)
+}
+
 func (w *Wallet) gasLimit(ctx context.Context, tx Tx, call Call, o txOptions) (uint64, error) {
 	if tx.Gas != 0 {
 		return tx.Gas, nil
 	}
 
 	if o.noEstimate {
-		return 0, errors.New("evmkit: set Tx.Gas when using NoEstimate")
+		return 0, ErrMissingGasLimit
 	}
 
 	estimate, err := w.c.EstimateGas(ctx, call)
@@ -113,7 +211,7 @@ func (w *Wallet) gasLimit(ctx context.Context, tx Tx, call Call, o txOptions) (u
 	}
 
 	if margin > math.MaxUint64-estimate {
-		return 0, errors.New("evmkit: gas estimate overflow")
+		return 0, ErrGasOverflow
 	}
 
 	return estimate + margin, nil
@@ -123,6 +221,11 @@ func (w *Wallet) gasLimit(ctx context.Context, tx Tx, call Call, o txOptions) (u
 func (w *Wallet) Simulate(ctx context.Context, tx Tx) (*SimResult, error) {
 	if tx.To == (common.Address{}) {
 		return nil, ErrMissingRecipient
+	}
+
+	tx, err := w.typedFields(ctx, tx, txOptions{})
+	if err != nil {
+		return nil, err
 	}
 
 	call := txCall(w.Address(), tx, false)
@@ -163,6 +266,11 @@ func (w *Wallet) EstimateCost(ctx context.Context, tx Tx) (*Cost, error) {
 		return nil, ErrMissingRecipient
 	}
 
+	tx, err := w.typedFields(ctx, tx, txOptions{})
+	if err != nil {
+		return nil, err
+	}
+
 	call := txCall(w.Address(), tx, false)
 
 	gas, err := w.gasLimit(ctx, tx, call, txOptions{})
@@ -175,11 +283,19 @@ func (w *Wallet) EstimateCost(ctx context.Context, tx Tx) (*Cost, error) {
 		return nil, err
 	}
 
+	if tx.isTyped() && fees.GasPrice != nil {
+		return nil, ErrInvalidTypedTx
+	}
+
 	return w.cost(ctx, w.transaction(tx, call.To, gas, fees, 0))
 }
 
 func (w *Wallet) cost(ctx context.Context, tx *types.Transaction) (*Cost, error) {
 	execution := new(big.Int).Mul(new(big.Int).SetUint64(tx.Gas()), tx.GasFeeCap())
+
+	if tx.Type() == types.BlobTxType {
+		execution.Add(execution, new(big.Int).Mul(new(big.Int).SetUint64(tx.BlobGas()), tx.BlobGasFeeCap()))
+	}
 
 	l1, err := w.l1Fee(ctx, tx)
 	if err != nil {

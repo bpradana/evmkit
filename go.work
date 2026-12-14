@@ -10,7 +10,10 @@ use (
 	./signer
 )
 
-// Resolve requirements for the next coordinated release to the local checkout.
-replace github.com/bpradana/evmkit v0.2.0 => .
+replace (
+	// Resolve requirements for the next coordinated release to the local checkout.
+	github.com/bpradana/evmkit v0.2.0 => .
+	github.com/bpradana/evmkit v0.3.0 => .
+)
 
 replace github.com/bpradana/evmkit/journal/redis v0.2.0 => ./journal/redis

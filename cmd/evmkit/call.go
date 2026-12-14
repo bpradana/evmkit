@@ -136,7 +136,7 @@ func newCallCommand() *cobra.Command {
 }
 
 func newSelectorCommand() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "selector SIGNATURE",
 		Short: "Print the selector for a Solidity function signature",
 		Args:  cobra.ExactArgs(1),
@@ -162,6 +162,10 @@ func newSelectorCommand() *cobra.Command {
 			return err
 		},
 	}
+
+	cmd.AddCommand(newSelectorLookupCommand())
+
+	return cmd
 }
 
 func newABICommand() *cobra.Command {

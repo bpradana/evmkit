@@ -82,3 +82,12 @@ defer func() {
 ```
 
 Set `WithLogger` to supply a structured logger. Keep endpoint strings, middleware headers, and provider response data out of application logs. Avoid using a direct `Eth()` connection for requests that depend on evmkit’s routing or middleware. [Migration guide](migration.md)
+
+
+## Resolve addresses supplied by users
+
+Use `evmkit.Addr(input).Resolve(ctx, client)` to accept a hexadecimal address or an ENS name at an input boundary. The resolver validates hex checksums and uses the client’s ENS cache for names. For an L2 client, supply an Ethereum mainnet resolver using `WithENSResolver` or `WithENSRPC`. Pass the resolved `common.Address` to wallets, token readers, or generated bindings.
+
+Resolve a payment recipient before recording its idempotency key and preserve the concrete address with the application record. ENS names can be updated between attempts, while the saved operation should keep the same destination.
+
+**Next** · [Transactions](transactions.md)

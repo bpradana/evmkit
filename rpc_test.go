@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -420,5 +421,33 @@ func TestRoutingPoliciesAndRetryHook(t *testing.T) {
 	head, err := c.BlockNumber(t.Context())
 	if err != nil || head != 2 || retried != "eth_blockNumber" || calls != 2 {
 		t.Fatalf("head = %d, calls = %d, retry = %q, error = %v", head, calls, retried, err)
+	}
+}
+
+func TestComposeHooksPreservesCallbackOrder(t *testing.T) {
+	var calls []string
+
+	app := Hooks{
+		OnSend: func(TxInfo) {
+			calls = append(calls, "app")
+		},
+		OnRetry: func(_ context.Context, method string) {
+			calls = append(calls, "app "+method)
+		},
+	}
+	telemetry := Hooks{
+		OnSend: func(TxInfo) {
+			calls = append(calls, "telemetry")
+		},
+		OnRetry: func(_ context.Context, method string) {
+			calls = append(calls, "telemetry "+method)
+		},
+	}
+	hooks := ComposeHooks(Hooks{}, app, telemetry)
+	hooks.OnSend(TxInfo{})
+	hooks.OnRetry(t.Context(), "eth_call")
+
+	if got := strings.Join(calls, ","); got != "app,telemetry,app eth_call,telemetry eth_call" {
+		t.Fatal(got)
 	}
 }

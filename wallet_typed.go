@@ -1,9 +1,8 @@
 package evmkit
 
 import (
-	"bytes"
 	"context"
-	"errors"
+	"fmt"
 	"math"
 	"math/big"
 
@@ -17,7 +16,7 @@ import (
 // using the supplied authority nonce. A zero delegate revokes the delegation.
 func (w *Wallet) SignSetCodeAuthorization(ctx context.Context, delegate common.Address, nonce uint64) (types.SetCodeAuthorization, error) {
 	if w.c.ChainID() == 0 || nonce == math.MaxUint64 {
-		return types.SetCodeAuthorization{}, errors.New("evmkit: invalid set-code chain ID or nonce")
+		return types.SetCodeAuthorization{}, ErrInvalidTypedTx
 	}
 
 	auth := types.SetCodeAuthorization{
@@ -32,104 +31,130 @@ func (w *Wallet) SignSetCodeAuthorization(ctx context.Context, delegate common.A
 	}
 
 	if len(sig) != 65 {
-		return types.SetCodeAuthorization{}, errors.New("evmkit: invalid set-code signature length")
+		return types.SetCodeAuthorization{}, ErrInvalidAuthorization
 	}
 
 	auth.V = sig[64]
+	if auth.V == 27 || auth.V == 28 {
+		auth.V -= 27
+	}
+
 	auth.R.SetBytes(sig[:32])
 	auth.S.SetBytes(sig[32:64])
 
 	authority, err := auth.Authority()
 	if err != nil || authority != w.Address() {
-		return types.SetCodeAuthorization{}, errors.New("evmkit: set-code signature does not match wallet")
+		return types.SetCodeAuthorization{}, ErrInvalidAuthorization
 	}
 
 	return auth, nil
 }
 
-// SendTyped signs, journals, and broadcasts an EIP-7702 or EIP-4844 transaction.
-// The caller supplies and coordinates the nonce, gas limit, and fees. Blob
-// transactions require a complete sidecar prepared by the caller.
+// SignPendingSetCodeAuthorization reads the pending authority nonce. Set
+// selfPaid when the authority also sends the outer transaction. Serialize that
+// send with other transactions from the authority.
+func (w *Wallet) SignPendingSetCodeAuthorization(ctx context.Context, delegate common.Address, selfPaid bool) (types.SetCodeAuthorization, error) {
+	if w.signer == nil {
+		return types.SetCodeAuthorization{}, ErrNoSigner
+	}
+
+	nonce, err := w.c.Nonce(ctx, w.Address())
+	if err != nil {
+		return types.SetCodeAuthorization{}, err
+	}
+
+	if selfPaid {
+		if nonce == math.MaxUint64 {
+			return types.SetCodeAuthorization{}, ErrInvalidTypedTx
+		}
+
+		nonce++
+	}
+
+	return w.SignSetCodeAuthorization(ctx, delegate, nonce)
+}
+
+// SendTyped sends a prepared EIP-7702 or EIP-4844 transaction through the wallet
+// pipeline. Its nonce must match the wallet's next available nonce.
 func (w *Wallet) SendTyped(ctx context.Context, tx *types.Transaction) *Pending {
 	if w.c.cfg.Mode != "live" {
 		return Failed(ErrReadOnly)
 	}
 
-	if w.signer == nil {
-		return Failed(errors.New("evmkit: wallet has no signer"))
-	}
-
 	if tx == nil || tx.Type() != types.SetCodeTxType && tx.Type() != types.BlobTxType {
-		return Failed(errors.New("evmkit: SendTyped requires a set-code or blob transaction"))
+		return Failed(ErrInvalidTypedTx)
 	}
 
 	if tx.ChainId().Cmp(new(big.Int).SetUint64(w.c.ChainID())) != 0 {
 		return Failed(ErrWrongChain)
 	}
 
-	if tx.Nonce() == math.MaxUint64 || tx.Gas() == 0 || tx.GasFeeCap().Cmp(tx.GasTipCap()) < 0 {
-		return Failed(errors.New("evmkit: invalid typed transaction nonce, gas limit, or fees"))
+	msg := Tx{
+		To:                *tx.To(),
+		Value:             tx.Value(),
+		Data:              tx.Data(),
+		Gas:               tx.Gas(),
+		AccessList:        tx.AccessList(),
+		MaxFee:            tx.GasFeeCap(),
+		MaxPriorityFee:    tx.GasTipCap(),
+		AuthorizationList: tx.SetCodeAuthorizations(),
+		BlobSidecar:       tx.BlobTxSidecar(),
+		MaxFeePerBlobGas:  tx.BlobGasFeeCap(),
 	}
-
-	if err := w.c.checkFeeCap(tx.GasFeeCap()); err != nil {
-		return Failed(err)
-	}
-
-	var sidecar []byte
-
 	if tx.Type() == types.BlobTxType {
-		if err := w.c.checkFeeCap(tx.BlobGasFeeCap()); err != nil {
+		if _, err := encodeBlobSidecar(tx); err != nil {
 			return Failed(err)
 		}
+	} else if len(msg.AuthorizationList) == 0 {
+		return Failed(ErrMissingAuthorizations)
+	}
 
-		var err error
+	nonce := tx.Nonce()
 
-		sidecar, err = encodeBlobSidecar(tx)
-		if err != nil {
-			return Failed(err)
+	return w.submit(ctx, msg, false, true, txOptions{
+		matchNonce: &nonce,
+	})
+}
+
+func (w *Wallet) validateAuthorizations(auths []types.SetCodeAuthorization, nonce uint64) error {
+	selfNonce := nonce + 1
+
+	for i := range auths {
+		auth := &auths[i]
+
+		authority, err := auth.Authority()
+		if err != nil || auth.Nonce == math.MaxUint64 || !auth.ChainID.IsZero() && (!auth.ChainID.IsUint64() || auth.ChainID.Uint64() != w.c.ChainID()) {
+			return fmt.Errorf("%w: index %d", ErrInvalidAuthorization, i)
 		}
-	} else if len(tx.SetCodeAuthorizations()) == 0 {
-		return Failed(errors.New("evmkit: set-code transaction has no authorizations"))
-	}
 
-	ctx, done, err := w.c.activity(ctx)
-	if err != nil {
-		return Failed(err)
-	}
-	defer done()
+		if authority == w.Address() {
+			if auth.Nonce != selfNonce {
+				return fmt.Errorf("%w: authorization %d has nonce %d, expected %d", ErrNonceMismatch, i, auth.Nonce, selfNonce)
+			}
 
-	balance, err := w.c.Balance(ctx, w.Address())
-	if err != nil {
-		return Failed(err)
-	}
-
-	if balance.Cmp(tx.Cost()) < 0 {
-		return Failed(ErrInsufficientFunds)
-	}
-
-	signed, err := w.signTx(ctx, tx)
-	if err != nil {
-		return Failed(err)
-	}
-
-	if sidecar != nil {
-		got, err := encodeBlobSidecar(signed)
-		if err != nil || !bytes.Equal(got, sidecar) {
-			return Failed(errors.New("evmkit: signer changed the blob sidecar"))
+			selfNonce++
 		}
 	}
 
-	return w.SendRaw(ctx, signed)
+	return nil
 }
 
 func encodeBlobSidecar(tx *types.Transaction) ([]byte, error) {
 	sidecar := tx.BlobTxSidecar()
-	if sidecar == nil || len(sidecar.Blobs) == 0 || len(sidecar.Blobs) != len(sidecar.Commitments) {
-		return nil, errors.New("evmkit: blob transaction requires a complete sidecar")
+	if err := validateBlobSidecar(sidecar); err != nil {
+		return nil, err
 	}
 
 	if err := sidecar.ValidateBlobCommitmentHashes(tx.BlobHashes()); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrInvalidBlobSidecar, err)
+	}
+
+	return rlp.EncodeToBytes(sidecar)
+}
+
+func validateBlobSidecar(sidecar *types.BlobTxSidecar) error {
+	if sidecar == nil || len(sidecar.Blobs) == 0 || len(sidecar.Blobs) != len(sidecar.Commitments) {
+		return ErrInvalidBlobSidecar
 	}
 
 	proofs := len(sidecar.Blobs)
@@ -138,12 +163,12 @@ func encodeBlobSidecar(tx *types.Transaction) ([]byte, error) {
 	case types.BlobSidecarVersion1:
 		proofs *= kzg4844.CellProofsPerBlob
 	default:
-		return nil, errors.New("evmkit: unknown blob sidecar version")
+		return ErrInvalidBlobSidecar
 	}
 
 	if len(sidecar.Proofs) != proofs {
-		return nil, errors.New("evmkit: blob sidecar has the wrong number of proofs")
+		return ErrInvalidBlobSidecar
 	}
 
-	return rlp.EncodeToBytes(sidecar)
+	return nil
 }

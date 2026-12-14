@@ -35,7 +35,7 @@ func (s *accountState) checkTransaction(ctx context.Context, requested *sql.Tx) 
 func (w *Wallet) reserve(ctx context.Context, s *accountState, from common.Address, o txOptions, dry, repair bool) (uint64, bool, error) {
 	if o.nonce != nil {
 		if *o.nonce == math.MaxUint64 {
-			return 0, false, errors.New("evmkit: nonce exhausted")
+			return 0, false, ErrNonceExhausted
 		}
 
 		return *o.nonce, false, nil
@@ -50,7 +50,7 @@ func (w *Wallet) reserve(ctx context.Context, s *accountState, from common.Addre
 		n, err := w.c.nonce.Next(ctx, from)
 		if err == nil && n == math.MaxUint64 {
 			w.c.nonce.Done(from, n, false)
-			return 0, false, errors.New("evmkit: nonce exhausted")
+			return 0, false, ErrNonceExhausted
 		}
 
 		return n, err == nil, err
@@ -63,7 +63,7 @@ func (w *Wallet) reserve(ctx context.Context, s *accountState, from common.Addre
 	}
 
 	if s.next == math.MaxUint64 {
-		return 0, false, errors.New("evmkit: nonce exhausted")
+		return 0, false, ErrNonceExhausted
 	}
 
 	return s.next, false, nil
@@ -95,7 +95,7 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 		}
 
 		if e.Nonce == math.MaxUint64 {
-			return errors.New("evmkit: journal nonce exhausted")
+			return fmt.Errorf("%w: journal nonce exhausted", ErrNonceExhausted)
 		}
 
 		if old, ok := entries[e.Nonce]; !ok || old.CreatedAt.Before(e.CreatedAt) {
@@ -106,7 +106,7 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 	}
 
 	if next-n > 1024 {
-		return errors.New("evmkit: journal nonce span exceeds 1024; repair manually")
+		return fmt.Errorf("%w: journal nonce span exceeds 1024; repair manually", ErrJournal)
 	}
 
 	for nonce := n; nonce < next; nonce++ {
@@ -148,11 +148,11 @@ func (w *Wallet) Repair(ctx context.Context) error {
 	}
 
 	if w.signer == nil {
-		return errors.New("evmkit: repair requires a signer")
+		return fmt.Errorf("%w: repair requires a signer", ErrNoSigner)
 	}
 
 	if w.c.nonce != nil {
-		return errors.New("evmkit: repair the custom nonce manager before resuming sends")
+		return ErrCustomNonceManager
 	}
 
 	ctx, done, err := w.c.activity(ctx)

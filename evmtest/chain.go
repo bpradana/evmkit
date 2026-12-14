@@ -71,13 +71,8 @@ func Open(ctx context.Context, opts ...evmkit.Option) (*Chain, error) {
 		account := fixture(name)
 		ch.accounts[name] = account
 
-		balance := units.Ether("10000")
-		if name == "treasury" {
-			balance = units.Ether("1000000")
-		}
-
 		alloc[account.Address()] = types.Account{
-			Balance: balance,
+			Balance: fixtureBalance(name),
 		}
 	}
 
@@ -115,6 +110,14 @@ func (c *Chain) fail(err error) {
 	}
 
 	panic(err)
+}
+
+func fixtureBalance(name string) *big.Int {
+	if name == "treasury" {
+		return units.Ether("1000000")
+	}
+
+	return units.Ether("10000")
 }
 
 func fixture(name string) Account {
@@ -256,10 +259,10 @@ func (c *Chain) fault(method string) (Fault, bool) {
 }
 
 // AssertBalance checks the native balance of an address.
-func AssertBalance(t testing.TB, c *Chain, address common.Address, want *big.Int) {
+func AssertBalance(t testing.TB, c interface{ Client() *evmkit.Client }, address common.Address, want *big.Int) {
 	t.Helper()
 
-	got, err := c.Client().Balance(context.Background(), address)
+	got, err := c.Client().Balance(t.Context(), address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +270,57 @@ func AssertBalance(t testing.TB, c *Chain, address common.Address, want *big.Int
 	if got.Cmp(want) != 0 {
 		t.Fatalf("balance of %s = %s; want %s", address, got, want)
 	}
+}
+
+// AssertTokenBalance checks an ERC-20 balance in raw token units.
+func AssertTokenBalance(t testing.TB, c interface{ Client() *evmkit.Client }, token, owner common.Address, want *big.Int) {
+	t.Helper()
+
+	selector := crypto.Keccak256([]byte("balanceOf(address)"))[:4:4]
+	data := append(selector, common.LeftPadBytes(owner.Bytes(), 32)...)
+
+	result, err := c.Client().Call(t.Context(), evmkit.Call{
+		To:   &token,
+		Data: data,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(result) != 32 {
+		t.Fatalf("balanceOf returned %d bytes; want 32", len(result))
+	}
+
+	got := new(big.Int).SetBytes(result)
+
+	if got.Cmp(want) != 0 {
+		t.Fatalf("token %s balance of %s = %s; want %s", token, owner, got, want)
+	}
+}
+
+// AssertEmitted returns the first receipt event accepted by decode. The decoder
+// reports false for unrelated logs and returns an error for malformed matches.
+func AssertEmitted[T any](t testing.TB, receipt *evmkit.Receipt, decode func(*types.Log) (T, bool, error)) T {
+	t.Helper()
+
+	if receipt != nil && receipt.Receipt != nil {
+		for _, log := range receipt.Logs {
+			value, matched, err := decode(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if matched {
+				return value
+			}
+		}
+	}
+
+	t.Fatal("receipt did not emit the expected event")
+
+	var zero T
+
+	return zero
 }
 
 // AssertReverts checks a decoded revert reason.

@@ -41,6 +41,15 @@ func (r *ERC1155Reader) BalanceOf(ctx context.Context, a common.Address, id *big
 	return contract.Call[*big.Int](ctx, r.c, "balanceOf", a, id)
 }
 
+// AddBalanceOf queues a BalanceOf read in the batch.
+func (r *ERC1155Reader) AddBalanceOf(batch *evmkit.Multi, a common.Address, id *big.Int) evmkit.MultiValue[*big.Int] {
+	if err := checkAmount(id); err != nil {
+		return evmkit.RejectedMultiValue[*big.Int](err)
+	}
+
+	return contract.AddCall[*big.Int](batch, r.c, "balanceOf", a, id)
+}
+
 // BalanceOfBatch reads balances for corresponding address and token ID pairs.
 func (r *ERC1155Reader) BalanceOfBatch(ctx context.Context, a []common.Address, ids []*big.Int) ([]*big.Int, error) {
 	if len(a) != len(ids) {
@@ -56,6 +65,21 @@ func (r *ERC1155Reader) BalanceOfBatch(ctx context.Context, a []common.Address, 
 	return contract.Call[[]*big.Int](ctx, r.c, "balanceOfBatch", a, ids)
 }
 
+// AddBalanceOfBatch queues a BalanceOfBatch read in the batch.
+func (r *ERC1155Reader) AddBalanceOfBatch(batch *evmkit.Multi, a []common.Address, ids []*big.Int) evmkit.MultiValue[[]*big.Int] {
+	if len(a) != len(ids) {
+		return evmkit.RejectedMultiValue[[]*big.Int](errors.New("tokens: owners and IDs must have the same length"))
+	}
+
+	for _, id := range ids {
+		if err := checkAmount(id); err != nil {
+			return evmkit.RejectedMultiValue[[]*big.Int](err)
+		}
+	}
+
+	return contract.AddCall[[]*big.Int](batch, r.c, "balanceOfBatch", a, ids)
+}
+
 // URI reads the metadata URI for a token ID.
 func (r *ERC1155Reader) URI(ctx context.Context, id *big.Int) (string, error) {
 	if err := checkAmount(id); err != nil {
@@ -63,6 +87,15 @@ func (r *ERC1155Reader) URI(ctx context.Context, id *big.Int) (string, error) {
 	}
 
 	return contract.Call[string](ctx, r.c, "uri", id)
+}
+
+// AddURI queues a URI read in the batch.
+func (r *ERC1155Reader) AddURI(batch *evmkit.Multi, id *big.Int) evmkit.MultiValue[string] {
+	if err := checkAmount(id); err != nil {
+		return evmkit.RejectedMultiValue[string](err)
+	}
+
+	return contract.AddCall[string](batch, r.c, "uri", id)
 }
 
 // ERC1155Writer enables ERC-1155 transfers and approvals.

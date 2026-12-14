@@ -1,4 +1,4 @@
-// Package userop submits ERC-4337 EntryPoint v0.7 operations to a bundler.
+// Package userop submits ERC-4337 EntryPoint v0.7 and v0.8 operations to a bundler.
 package userop
 
 import (
@@ -11,23 +11,24 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// Operation uses the ERC-7769 RPC representation for EntryPoint v0.7.
+// Operation uses the ERC-7769 RPC representation for EntryPoint v0.7 and v0.8.
 type Operation struct {
-	Sender                        common.Address  `json:"sender"`
-	Nonce                         *hexutil.Big    `json:"nonce"`
-	Factory                       *common.Address `json:"factory,omitempty"`
-	FactoryData                   hexutil.Bytes   `json:"factoryData,omitempty"`
-	CallData                      hexutil.Bytes   `json:"callData"`
-	CallGasLimit                  hexutil.Uint64  `json:"callGasLimit"`
-	VerificationGasLimit          hexutil.Uint64  `json:"verificationGasLimit"`
-	PreVerificationGas            hexutil.Uint64  `json:"preVerificationGas"`
-	MaxFeePerGas                  *hexutil.Big    `json:"maxFeePerGas"`
-	MaxPriorityFeePerGas          *hexutil.Big    `json:"maxPriorityFeePerGas"`
-	Paymaster                     *common.Address `json:"paymaster,omitempty"`
-	PaymasterVerificationGasLimit *hexutil.Uint64 `json:"paymasterVerificationGasLimit,omitempty"`
-	PaymasterPostOpGasLimit       *hexutil.Uint64 `json:"paymasterPostOpGasLimit,omitempty"`
-	PaymasterData                 hexutil.Bytes   `json:"paymasterData,omitempty"`
-	Signature                     hexutil.Bytes   `json:"signature"`
+	Sender                        common.Address              `json:"sender"`
+	Nonce                         *hexutil.Big                `json:"nonce"`
+	Factory                       *common.Address             `json:"factory,omitempty"`
+	FactoryData                   hexutil.Bytes               `json:"factoryData,omitempty"`
+	CallData                      hexutil.Bytes               `json:"callData"`
+	CallGasLimit                  hexutil.Uint64              `json:"callGasLimit"`
+	VerificationGasLimit          hexutil.Uint64              `json:"verificationGasLimit"`
+	PreVerificationGas            hexutil.Uint64              `json:"preVerificationGas"`
+	MaxFeePerGas                  *hexutil.Big                `json:"maxFeePerGas"`
+	MaxPriorityFeePerGas          *hexutil.Big                `json:"maxPriorityFeePerGas"`
+	Paymaster                     *common.Address             `json:"paymaster,omitempty"`
+	PaymasterVerificationGasLimit *hexutil.Uint64             `json:"paymasterVerificationGasLimit,omitempty"`
+	PaymasterPostOpGasLimit       *hexutil.Uint64             `json:"paymasterPostOpGasLimit,omitempty"`
+	PaymasterData                 hexutil.Bytes               `json:"paymasterData,omitempty"`
+	Signature                     hexutil.Bytes               `json:"signature"`
+	Authorization                 *types.SetCodeAuthorization `json:"eip7702Auth,omitempty"`
 }
 
 // GasEstimate is the bundler's estimate for an operation.
@@ -53,7 +54,7 @@ type Receipt struct {
 	Transaction   *types.Receipt `json:"receipt"`
 }
 
-// Bundler holds an ERC-7769 RPC client and an EntryPoint v0.7 address.
+// Bundler holds an ERC-7769 RPC client and an EntryPoint address.
 type Bundler struct {
 	rpc        evmkit.RPC
 	entryPoint common.Address

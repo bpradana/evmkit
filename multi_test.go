@@ -67,3 +67,42 @@ func TestMulticallFallbackKeepsInputOrder(t *testing.T) {
 		t.Fatalf("fallback = %+v, %v", got, err)
 	}
 }
+
+func TestMultiValueRejectsOtherBatchAndKeepsEncodingFailure(t *testing.T) {
+	c := clientFor(t, func(_ context.Context, _ string, r wireRequest) (any, error) {
+		return r.Params[0].(map[string]any)["input"], nil
+	})
+
+	address := common.HexToAddress("0x1")
+	first := c.Multi(t.Context())
+	second := c.Multi(t.Context())
+	decode := func(data []byte) (byte, error) {
+		return data[0], nil
+	}
+
+	value := AddMulti(first, address, []byte{3}, decode)
+	AddMulti(second, address, []byte{4}, decode)
+
+	other, err := second.Do()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := value.Get(other); !errors.Is(err, ErrMissingBatchResult) {
+		t.Fatalf("Get from a different batch = %v", err)
+	}
+
+	results, err := first.Do()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := value.Get(results); err != nil || got != 3 {
+		t.Fatalf("Get = %v, %v", got, err)
+	}
+
+	want := errors.New("could not encode argument")
+	if _, err := RejectedMultiValue[byte](want).Get(nil); !errors.Is(err, want) {
+		t.Fatalf("encoding failure = %v", err)
+	}
+}

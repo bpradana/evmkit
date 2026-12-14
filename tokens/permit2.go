@@ -3,6 +3,7 @@ package tokens
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 
 	"github.com/bpradana/evmkit"
@@ -23,8 +24,14 @@ type Permit2Writer struct {
 	wallet   *evmkit.Wallet
 }
 
-// Permit2 binds an AllowanceTransfer contract to a wallet.
-func Permit2(wallet *evmkit.Wallet, address common.Address) *Permit2Writer {
+// Permit2 binds the chain preset’s AllowanceTransfer contract. Supply an
+// explicit address for a custom deployment or a chain without a known preset.
+func Permit2(wallet *evmkit.Wallet, addresses ...common.Address) *Permit2Writer {
+	address := common.HexToAddress(wallet.Client().Chain().Permit2)
+	if len(addresses) > 0 {
+		address = addresses[0]
+	}
+
 	return &Permit2Writer{
 		contract: contract.MustFromABI(wallet.Client(), address, permit2ABI),
 		wallet:   wallet,
@@ -54,11 +61,16 @@ type permit2StoredAllowance struct {
 
 // SignPermit signs a PermitSingle approval using the stored allowance nonce.
 // Expiration and deadline are Unix timestamps in seconds.
-func (w *Permit2Writer) SignPermit(ctx context.Context, owner, token, spender common.Address, amount *big.Int, expiration uint64, deadline *big.Int) (Permit2Allowance, []byte, error) {
+func (w *Permit2Writer) SignPermit(ctx context.Context, token, spender common.Address, amount *big.Int, expiration uint64, deadline *big.Int) (Permit2Allowance, []byte, error) {
 	var permit Permit2Allowance
 
-	if owner == (common.Address{}) || owner != w.wallet.Address() {
-		return permit, nil, errors.New("tokens: permit owner must be the wallet signer")
+	if w.contract.Address() == (common.Address{}) {
+		return permit, nil, fmt.Errorf("%w: Permit2 requires a deployment address on this chain", evmkit.ErrInvalidAddress)
+	}
+
+	owner := w.wallet.Address()
+	if owner == (common.Address{}) {
+		return permit, nil, evmkit.ErrNoSigner
 	}
 
 	if err := checkAmount(amount); err != nil {
@@ -152,6 +164,10 @@ func (w *Permit2Writer) SignPermit(ctx context.Context, owner, token, spender co
 // Permit submits a signed PermitSingle approval. The sender can relay a
 // signature from a different owner.
 func (w *Permit2Writer) Permit(ctx context.Context, owner common.Address, permit Permit2Allowance, signature []byte, opts ...evmkit.TxOption) *evmkit.Pending {
+	if w.contract.Address() == (common.Address{}) {
+		return evmkit.Failed(fmt.Errorf("%w: Permit2 requires a deployment address on this chain", evmkit.ErrInvalidAddress))
+	}
+
 	for _, n := range []*big.Int{permit.Details.Amount, permit.Details.Expiration, permit.Details.Nonce, permit.SigDeadline} {
 		if err := checkAmount(n); err != nil {
 			return evmkit.Failed(err)

@@ -192,6 +192,12 @@ Generate once per ABI for typed method names, argument types, and contract-speci
 
 For an ABI-backed write, use `c.Method("transfer", recipient, amount).Send(ctx, wallet, evmkit.Key(paymentID))`. Use `SendValue(ctx, wallet, value, opts...)` for payable methods. For contract creation from pre-encoded initialization code, use `wallet.DeployCode(ctx, initCode, opts...)`. The ABI-aware `contract.Deploy` encodes constructor arguments.
 
-To batch a typed token read, queue `balance, err := token.AddBalanceOf(batch, owner)`, run `results, err := batch.Do()`, and decode with `balance.Get(results)`. Use `contract.AddCall[T]` for another ABI read.
+To batch a typed token read, queue `balance := token.AddBalanceOf(batch, owner)`, run `results, err := batch.Do()`, and decode with `balance.Get(results)`. Use `contract.AddCall[T]` for another ABI read.
 
-Use `token.WithWallet(ownerWallet).SignPermit(ctx, owner, spender, amount, deadline)` for EIP-2612. It reads the token's nonce and domain separator and returns Solidity-compatible `V`, `R`, and `S`. For Permit2 AllowanceTransfer, bind with `tokens.Permit2(ownerWallet, permit2Address)` and call `SignPermit` with the token, spender, amount, expiration, and deadline. Pass the signed payload to a relayer or submit it with `Permit`. The token's allowance to the Permit2 contract is a separate ERC-20 approval.
+Use `token.WithWallet(ownerWallet).SignPermit(ctx, spender, amount, deadline)` for EIP-2612. It reads the token's nonce and domain separator and returns Solidity-compatible `V`, `R`, and `S`. For Permit2 AllowanceTransfer, bind with `tokens.Permit2(ownerWallet, permit2Address)` and call `SignPermit` with the token, spender, amount, expiration, and deadline. Pass the signed payload to a relayer or submit it with `Permit`. The token's allowance to the Permit2 contract is a separate ERC-20 approval.
+
+## Read a deployed contract’s verified ABI
+
+Use `contract.FromAddress(ctx, client, address)` when the ABI is not available locally. It follows EIP-1967 and standard EIP-1167 proxies and keeps the original address for contract calls. By default it checks Sourcify. Pass `contract.VerifiedABIOptions{EtherscanKey: key}` to enable an Etherscan V2 fallback. The [proxy test](../contract/verified_test.go) demonstrates the binding without contacting a provider.
+
+**Next** · [Events](events.md)

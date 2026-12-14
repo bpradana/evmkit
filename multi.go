@@ -2,7 +2,7 @@ package evmkit
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -19,12 +19,15 @@ type Multi struct {
 
 // MultiResult describes one call in a batch.
 type MultiResult struct {
-	Data []byte
-	Err  error
+	Data  []byte
+	Err   error
+	batch *Multi
 }
 
 // MultiValue locates and decodes one typed result in a Multicall batch.
 type MultiValue[T any] struct {
+	batch  *Multi
+	err    error
 	index  int
 	decode func([]byte) (T, error)
 }
@@ -32,6 +35,7 @@ type MultiValue[T any] struct {
 // AddMulti adds an encoded call with a typed decoder to the batch.
 func AddMulti[T any](m *Multi, to common.Address, data []byte, decode func([]byte) (T, error)) MultiValue[T] {
 	result := MultiValue[T]{
+		batch:  m,
 		index:  len(m.calls),
 		decode: decode,
 	}
@@ -41,12 +45,23 @@ func AddMulti[T any](m *Multi, to common.Address, data []byte, decode func([]byt
 	return result
 }
 
+// RejectedMultiValue carries an encoding error without adding a call to a batch.
+func RejectedMultiValue[T any](err error) MultiValue[T] {
+	return MultiValue[T]{
+		err: err,
+	}
+}
+
 // Get extracts a typed value from the results of the corresponding Multi.Do.
 func (v MultiValue[T]) Get(results []MultiResult) (T, error) {
 	var zero T
 
-	if v.decode == nil || v.index >= len(results) {
-		return zero, errors.New("evmkit: typed call has no batch result")
+	if v.err != nil {
+		return zero, v.err
+	}
+
+	if v.decode == nil || v.index >= len(results) || results[v.index].batch != v.batch {
+		return zero, ErrMissingBatchResult
 	}
 
 	result := results[v.index]
@@ -81,6 +96,10 @@ const aggregateABI = `[{"type":"function","name":"aggregate3","stateMutability":
 // runs targets with its own address as msg.sender.
 func (m *Multi) Do() ([]MultiResult, error) {
 	results := make([]MultiResult, len(m.calls))
+	for i := range results {
+		results[i].batch = m
+	}
+
 	if len(m.calls) == 0 {
 		return results, nil
 	}
@@ -161,7 +180,7 @@ func (m *Multi) Do() ([]MultiResult, error) {
 	}
 
 	if len(decoded) != len(calls) {
-		return nil, errors.New("evmkit: Multicall3 returned the wrong number of results")
+		return nil, fmt.Errorf("%w: Multicall3 returned the wrong number of results", ErrInvalidRPCResponse)
 	}
 
 	for i, r := range decoded {

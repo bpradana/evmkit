@@ -34,6 +34,10 @@ jobs:
         run: |
           awk '/^```go$/{copy=1;next} copy && /^```$/{exit} copy{print}' README.md > "${RUNNER_TEMP}/quickstart.go"
           go build -o "${RUNNER_TEMP}/quickstart" "${RUNNER_TEMP}/quickstart.go"
+      - name: Test README payment quick start
+        run: |
+          awk '/^```go$/{block++;next} block == 2 && /^```$/{exit} block == 2{print}' README.md > "${RUNNER_TEMP}/payment_test.go"
+          go test "${RUNNER_TEMP}/payment_test.go"
       - run: make test
 
   lint:
@@ -70,3 +74,51 @@ jobs:
         run: go test -race -count=1 ./journal/redis/... ./nonce/redis/...
         env:
           EVM_TEST_REDIS: redis://127.0.0.1:6379/0
+
+  published-modules:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+    strategy:
+      matrix:
+        include:
+          - module: cmd/evmkit
+            ref: cmd/evmkit/v0.2.0
+          - module: cmd/evmkit-vet
+          - module: journal/redis
+          - module: journal/sql
+          - module: nonce/redis
+          - module: signer
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - run: go test -mod=mod -race ./...
+
+  documentation-links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress --accept 200..=299,429 README.md 'docs/**/*.md'
+          fail: true
+
+  foundry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - run: go test ./evmtest ./cmd/evmkit -run 'Test(StartAnvilIfInstalled|AnvilForkRetainsLocalUpstreamState|DevDeploysAndWatchesIfFoundryInstalled)' -count=1

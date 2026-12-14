@@ -43,3 +43,14 @@ Existing stores retain the same data format.
 Use `Wallet.DeployCode` when you already have initialization code. `Wallet.Deploy` remains available for existing callers. Use `c.Method(...).Send(...)` or the existing `contract.Write` when submitting an ABI-backed method.
 
 Regenerate existing native bindings to get `common.Address` for ABI addresses, including `[]common.Address` for address arrays. Update handwritten interfaces that used the former array types.
+
+
+## Typed sends and batches
+
+Use `Wallet.Send` with the typed fields in `Tx` to allocate and simulate EIP-7702 and EIP-4844 transactions automatically. Prepared transactions passed to `SendTyped` must match the next allocated wallet nonce.
+
+`contract.AddCall` and token `Add*` methods return a typed handle. Take batch execution errors from `Multi.Do` and call errors from `handle.Get(results)`. Pass results from the batch that created the handle.
+
+The wallet supplies the owner for both `SignPermit` methods. Remove the owner argument from calls to `SignPermit`. The on-chain submission methods still take an owner so relayers can submit another account's permit.
+
+**Next** · [CLI](cli.md)

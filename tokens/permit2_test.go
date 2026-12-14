@@ -36,7 +36,7 @@ func TestPermit2SignsAllowanceWithOnChainNonce(t *testing.T) {
 	amount, deadline := big.NewInt(17), big.NewInt(1_700_000_000)
 	expiration := uint64(1_600_000_000)
 
-	permit, sig, err := writer.SignPermit(t.Context(), owner.Address(), token, spender, amount, expiration, deadline)
+	permit, sig, err := writer.SignPermit(t.Context(), token, spender, amount, expiration, deadline)
 	if err != nil || permit.Details.Nonce.Uint64() != 3 {
 		t.Fatalf("permit = %+v, %v", permit, err)
 	}
@@ -61,7 +61,7 @@ func TestPermit2SignsAllowanceWithOnChainNonce(t *testing.T) {
 		t.Fatalf("expected encoded permit to reach read-only wallet, got %v", err)
 	}
 
-	if _, _, err = writer.SignPermit(t.Context(), owner.Address(), token, spender, amount, 1<<48, deadline); err == nil {
+	if _, _, err = writer.SignPermit(t.Context(), token, spender, amount, 1<<48, deadline); err == nil {
 		t.Fatal("signed a Permit2 expiration outside uint48")
 	}
 }

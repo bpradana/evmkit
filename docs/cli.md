@@ -93,7 +93,73 @@ Directory generation searches for JSON artifacts with ABI arrays and derives one
 For reproducible generation, place this directive in the package that owns the bindings and pin the CLI module version your project uses.
 
 ```go
-//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.2.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
+//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.3.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
 ```
 
 Native bindings include method NatSpec notices when the artifact provides them. Events with indexed fields also have a typed `FilteredEvents` method. Pass a slice of accepted values for each field, or nil for a wildcard.
+
+
+## Start a project
+
+```sh
+evmkit init --module example.com/payments --dir ./payments
+cd payments
+go mod tidy
+go test ./...
+make bindings
+make gen-check
+```
+
+The starter tests a native payment against an in-process chain. The example app reads the Ethereum head using the endpoint in `EVM_RPC`. Copy the value from `.env.example` into your shell environment to run it. The Makefile generates bindings from the included sample ABI and checks that regeneration is unnecessary.
+
+Cobra also generates shell completions. For Bash, run `evmkit completion bash` and install the output in your shell's completion directory.
+
+## Generate bindings for a verified deployment
+
+```sh
+evmkit gen --address 0x1234567890123456789012345678901234567890 \
+  --chain base --pkg vault --out ./bindings/vault
+```
+
+The generator fetches the ABI from Sourcify. Set `ETHERSCAN_API_KEY` to enable the Etherscan V2 fallback. The chain preset selects the RPC used for EIP-1967 and standard EIP-1167 proxy resolution. Override the endpoint with `--rpc` when needed, or use a numeric chain ID.
+
+Bind the generated reader or writer to the requested address. For a proxy this is the proxy address, even though the ABI comes from its implementation. Verified ABI lookup provides an interface, so use a local build artifact if you also need deployment bytecode. Pin an ABI file in version control for offline generation and repeatable CI checks.
+
+## Inspect and submit transactions
+
+```sh
+evmkit nonce "$OWNER" --block pending
+evmkit storage "$VAULT" 0x0 --block finalized
+evmkit receipt "$TX_HASH"
+evmkit tx "$TX_HASH" --trace --abi ./out/Vault.sol/Vault.json
+evmkit selector lookup 0xa9059cbb
+```
+
+The trace command needs an RPC provider with `debug_traceTransaction` support. The supplied ABI annotates calls to the original destination. Other frames retain their raw input and output alongside gas and error information. Selector lookup returns candidates because distinct signatures can share a selector.
+
+For a one-off native transfer, configure `EVM_RPC` and `EVM_PRIVATE_KEY` in the process environment, then run `evmkit send "$RECIPIENT" --chain base --value 1000000000000000 --wait`. The value is in wei. Save the printed hash before deciding whether a timed-out or interrupted call needs recovery. Each CLI invocation has its own in-memory journal. Use the Go wallet with a durable journal for retryable application payments.
+
+
+## Run a Foundry development loop
+
+```sh
+evmkit dev --script script/Deploy.s.sol:Deploy \
+  --artifacts out --bindings bindings --addresses deployment/local.env
+```
+
+Install Foundry with both `forge` and `anvil` available on your path. The command starts a loopback Anvil process, funds a disposable signer, runs the script against the local node, and prints the RPC URL and created contract addresses. Use `--fork-url` and `--fork-block` to deploy onto a local fork. A `.go` address path writes constants in the package selected by `--address-package`.
+
+Run `forge build` when Solidity sources change. The development loop observes updates in the artifact directory and regenerates bindings until interrupted. It runs the deployment script once per session.
+
+## Check transaction handling with evmkit-vet
+
+Install the analyzer with `go install github.com/bpradana/evmkit/cmd/evmkit-vet@latest`. The tool reports discarded pending values, direct unkeyed wallet sends in HTTP handlers, and explicit conversions from floats to integer amounts.
+
+```sh
+go vet -vettool="$(command -v evmkit-vet)" \
+  -settlement.require-wait-policy -settlement.require-tracking ./...
+```
+
+The optional settlement checks require an explicit policy when `Wait` has no options and flag pending values whose only visible use is checking `Err`. They use local syntax and types, so options and settlement handled by other functions may require a project-specific convention.
+
+**Next** · [Contracts and bindings](contracts.md)
