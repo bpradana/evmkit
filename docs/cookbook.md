@@ -16,7 +16,6 @@ Use these short recipes to choose a runnable example or a full guide.
 | Atomically save a signed payment with a business record | [SQL journal recipe](journals.md#commit-a-signed-payment-with-application-state) |
 | Use a remote key | [Signer integration](signers.md#integrate-a-remote-signer) |
 | Respect per-provider quotas | [RPC routing and middleware](configuration.md#websocket-and-middleware) |
-
 | Send a local payment and wait | [README payment quick start](../README.md#send-a-payment-locally) |
 | Keep a stable ID for a USDC payment | [Transaction identity](transactions.md#supply-the-amount-fees-and-payment-id) and [token transfer methods](contracts.md) |
 | Batch balances for many holders | [Runnable batch client](examples/multicall/main.go) |
