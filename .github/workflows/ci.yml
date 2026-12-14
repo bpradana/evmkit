@@ -81,21 +81,12 @@ jobs:
       GOWORK: 'off'
     strategy:
       matrix:
-        include:
-          - module: cmd/evmkit
-            ref: cmd/evmkit/v0.2.0
-          - module: cmd/evmkit-vet
-          - module: journal/redis
-          - module: journal/sql
-          - module: nonce/redis
-          - module: signer
+        module: [cmd/evmkit, cmd/evmkit-vet, journal/redis, journal/sql, nonce/redis, signer]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.ref || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
