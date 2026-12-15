@@ -12,7 +12,6 @@
 | Journal | Durable or in-memory storage for signed transaction bytes and their lifecycle state. |
 | Receipt | The on-chain result of executing a transaction, including status, gas used, and logs. |
 | Base unit | The smallest integer unit recorded on-chain. For ETH the base unit is wei. |
-
 | Authority | EOA whose signature authorizes an EIP-7702 delegation. A relayer can pay for the transaction. |
 | Delegate | Contract whose code executes in the authority's account context after EIP-7702 authorization. |
 | Bundler | Service that accepts ERC-4337 user operations and submits them through EntryPoint. |
