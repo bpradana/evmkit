@@ -1,5 +1,26 @@
 # Migrate from ethclient and abigen
 
+## Transaction API and store migration
+
+Use Go 1.26 or newer for the redesigned SDK and CLI.
+
+- Capture both results from wallet, contract and token writes. For early
+  validation, simulation or signing failures, the handle is nil. If a handle
+  accompanies an error, preserve it and recover the operation before starting
+  another. [Submission outcomes](recovery.md)
+- Token constructors use the `New` prefix, such as `tokens.NewERC20` and
+  `tokens.NewERC721`. Token writes return a pending attempt and an error.
+- The default memory store enforces managed nonce ownership. A nonce override
+  must match the next managed nonce. Use explicit SpeedUp or Cancel for
+  replacements and FillNonceGaps for gas-consuming gap repair.
+- Generate native bindings again. They now expose one binding with typed calls,
+  wallet parameters on writes, typed errors and event iterators. Constructor
+  deployment returns the binding, pending attempt and error.
+- For existing PostgreSQL or SQLite data, stop legacy writers, run the explicit
+  migration and switch to WithStore. The adapter preserves historical keys and
+  attempts. [Storage migration](storage.md)
+
+
 Change the RPC constructor first. Addresses, hashes, and ABI types are shared with go-ethereum.
 
 | ethclient | evmkit |
@@ -57,3 +78,11 @@ Use `Wallet.Send` with the typed fields in `Tx` to allocate and simulate EIP-770
 The wallet supplies the owner for both `SignPermit` methods. Remove the owner argument from calls to `SignPermit`. The on-chain submission methods still take an owner so relayers can submit another account's permit.
 
 **Next** · [CLI](cli.md)
+
+## Coordinated module release
+
+Build this checkout through `go.work` during development. An isolated module
+build needs local replacements for the SDK and any changed adapters it imports.
+Publish the SDK and SQL adapter versions before publishing a CLI that relies
+on their redesigned APIs. Pin the matching SDK and adapter releases in the
+CLI's module requirements and regenerate existing native bindings.

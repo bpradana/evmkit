@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -18,6 +19,8 @@ type EntryState string
 const (
 	// EntryPrepared contains signed bytes that have been persisted.
 	EntryPrepared EntryState = "prepared"
+	// EntryBroadcastUnknown records an attempted broadcast with no definitive outcome.
+	EntryBroadcastUnknown EntryState = "send_unknown"
 	// EntryBroadcast records a node acknowledgment.
 	EntryBroadcast EntryState = "broadcast"
 	// EntryFinal records a finalized canonical receipt.
@@ -39,6 +42,16 @@ type Entry struct {
 	State        EntryState
 	CreatedAt    time.Time
 	Cancellation bool
+	Settlement   *Settlement
+}
+
+// Settlement records the canonical receipt observed at finality.
+type Settlement struct {
+	BlockNumber uint64
+	BlockHash   common.Hash
+	Status      uint64
+	GasUsed     uint64
+	FinalizedAt time.Time
 }
 
 // Journal persists signed transactions. Put must complete before any broadcast.
@@ -77,6 +90,7 @@ type memoryEntryID struct {
 }
 
 type memoryAccount struct {
+	next    uint64
 	entries map[memoryEntryID]Entry
 	keys    map[string]map[uint64]memoryEntryID
 	open    map[memoryEntryID]struct{}
@@ -85,6 +99,8 @@ type memoryAccount struct {
 
 // MemoryJournal is a concurrent journal scoped to a single process.
 type MemoryJournal struct {
+	chain    uint64
+	gates    sync.Map
 	mu       sync.RWMutex
 	accounts map[common.Address]*memoryAccount
 }
@@ -96,12 +112,20 @@ func NewMemoryJournal() *MemoryJournal {
 
 // Put records or updates a transaction and checks idempotency conflicts.
 func (j *MemoryJournal) Put(ctx context.Context, e Entry) error {
+	if j.chain != 0 && e.ChainID != j.chain {
+		return ErrWrongChain
+	}
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	j.mu.Lock()
 	defer j.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if j.accounts == nil {
 		j.accounts = make(map[common.Address]*memoryAccount)
@@ -125,17 +149,20 @@ func (j *MemoryJournal) Put(ctx context.Context, e Entry) error {
 
 	old, exists := account.entries[id]
 	if exists {
-		if !bytes.Equal(old.Signed, e.Signed) || old.Nonce != e.Nonce {
+		if !bytes.Equal(old.Signed, e.Signed) || old.Nonce != e.Nonce || old.Replaces != e.Replaces || old.Cancellation != e.Cancellation {
 			return fmt.Errorf("%w: journal hash collision", ErrJournal)
 		}
 
-		if old.Key != "" && e.Key != "" && old.Key != e.Key {
+		if old.Key != "" && e.Key != "" && (old.Key != e.Key || old.Payload != e.Payload) {
 			return ErrKeyReused
 		}
 
-		if old.State == EntryFinal || old.State == EntrySuperseded || old.Key != "" && e.Key == "" {
+		if old.State == EntryFinal || old.State == EntrySuperseded || old.Key != "" && e.Key == "" || old.State == EntryBroadcast && (e.State == EntryPrepared || e.State == EntryBroadcastUnknown) ||
+			old.State == EntryBroadcastUnknown && e.State == EntryPrepared {
 			return nil
 		}
+
+		e.CreatedAt = old.CreatedAt
 	}
 
 	if e.Key != "" {
@@ -159,6 +186,12 @@ func (j *MemoryJournal) Put(ctx context.Context, e Entry) error {
 	}
 
 	if !exists {
+		if e.Nonce == math.MaxUint64 {
+			account.next = math.MaxUint64
+		} else {
+			account.next = max(account.next, e.Nonce+1)
+		}
+
 		account.nonces[e.Nonce] = append(account.nonces[e.Nonce], id)
 	}
 
@@ -168,7 +201,7 @@ func (j *MemoryJournal) Put(ctx context.Context, e Entry) error {
 		account.open[id] = struct{}{}
 	}
 
-	e.Signed = bytes.Clone(e.Signed)
+	e = cloneEntry(e)
 	account.entries[id] = e
 
 	return nil
@@ -187,7 +220,7 @@ func (j *MemoryJournal) ByKey(ctx context.Context, from common.Address, key stri
 		for _, id := range account.keys[key] {
 			e := account.entries[id]
 			if e.Replaces == (common.Hash{}) {
-				e.Signed = bytes.Clone(e.Signed)
+				e = cloneEntry(e)
 				return e, true, nil
 			}
 		}
@@ -213,7 +246,7 @@ func (j *MemoryJournal) Open(ctx context.Context, from common.Address) ([]Entry,
 	entries := make([]Entry, 0, len(account.open))
 	for id := range account.open {
 		e := account.entries[id]
-		e.Signed = bytes.Clone(e.Signed)
+		e = cloneEntry(e)
 		entries = append(entries, e)
 	}
 
@@ -243,9 +276,19 @@ func (j *MemoryJournal) ByNonce(ctx context.Context, from common.Address, nonce 
 	result := make([]Entry, 0, len(ids))
 	for _, id := range ids {
 		e := account.entries[id]
-		e.Signed = bytes.Clone(e.Signed)
+		e = cloneEntry(e)
 		result = append(result, e)
 	}
 
 	return result, nil
+}
+
+func cloneEntry(e Entry) Entry {
+	e.Signed = bytes.Clone(e.Signed)
+	if e.Settlement != nil {
+		settlement := *e.Settlement
+		e.Settlement = &settlement
+	}
+
+	return e
 }

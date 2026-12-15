@@ -2,6 +2,7 @@
 package tokens
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"iter"
@@ -40,8 +41,8 @@ type ERC20Reader struct {
 	cached   bool
 }
 
-// ERC20 binds an ERC-20 token to a client.
-func ERC20(c *evmkit.Client, a common.Address) *ERC20Reader {
+// NewERC20 binds an ERC-20 token to a client.
+func NewERC20(c *evmkit.Client, a common.Address) *ERC20Reader {
 	return &ERC20Reader{
 		c:       contract.MustFromABI(c, a, erc20ABI),
 		chainID: c.ChainID(),
@@ -229,24 +230,24 @@ func (r *ERC20Reader) WithWallet(w *evmkit.Wallet) *ERC20Writer {
 }
 
 // Transfer sends amount units to the recipient.
-func (w *ERC20Writer) Transfer(ctx context.Context, to common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC20Writer) Transfer(ctx context.Context, to common.Address, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.amountWrite(ctx, amount, "transfer", []any{to, amount}, opts)
 }
 
 // TransferAmount sends a token-bound amount. The asset and precision must
 // match this reader, and a supplied chain ID must match the reader and wallet.
-func (w *ERC20Writer) TransferAmount(ctx context.Context, to common.Address, amount units.Amount, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC20Writer) TransferAmount(ctx context.Context, to common.Address, amount units.Amount, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if amount.Token != w.Address() || w.chainID != w.wallet.Client().ChainID() || amount.ChainID != 0 && amount.ChainID != w.chainID {
-		return evmkit.Failed(units.ErrIncompatibleAmount)
+		return nil, units.ErrIncompatibleAmount
 	}
 
 	decimals, err := w.Decimals(ctx)
 	if err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	if amount.Decimals != decimals {
-		return evmkit.Failed(units.ErrIncompatibleAmount)
+		return nil, units.ErrIncompatibleAmount
 	}
 
 	value := amount.Value
@@ -258,12 +259,12 @@ func (w *ERC20Writer) TransferAmount(ctx context.Context, to common.Address, amo
 }
 
 // TransferFrom sends units using the signer's allowance.
-func (w *ERC20Writer) TransferFrom(ctx context.Context, from, to common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC20Writer) TransferFrom(ctx context.Context, from, to common.Address, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.amountWrite(ctx, amount, "transferFrom", []any{from, to, amount}, opts)
 }
 
 // Approve sets the spender's allowance.
-func (w *ERC20Writer) Approve(ctx context.Context, spender common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC20Writer) Approve(ctx context.Context, spender common.Address, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.amountWrite(ctx, amount, "approve", []any{spender, amount}, opts)
 }
 
@@ -280,38 +281,53 @@ func checkAmount(n *big.Int) error {
 	return nil
 }
 
-func (w *ERC20Writer) amountWrite(ctx context.Context, amount *big.Int, method string, args []any, opts []evmkit.TxOption) *evmkit.Pending {
+func (w *ERC20Writer) amountWrite(ctx context.Context, amount *big.Int, method string, args []any, opts []evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(amount); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
-	return contract.Write(ctx, w.c, w.wallet, method, args, opts...)
+	options := append([]evmkit.TxOption{evmkit.ValidateSimulation(checkERC20Result)}, opts...)
+
+	return contract.Write(ctx, w.c, w.wallet, method, args, options...)
+}
+
+// ErrERC20Result reports a false or malformed result from an ERC-20 write simulation.
+var ErrERC20Result = errors.New("ERC-20 write simulation returned false or malformed data")
+
+func checkERC20Result(output []byte) error {
+	// Legacy implementations may omit the return value.
+	success := [32]byte{31: 1}
+	if len(output) != 0 && !bytes.Equal(output, success[:]) {
+		return ErrERC20Result
+	}
+
+	return nil
 }
 
 // EnsureAllowance skips approval if the current allowance is already sufficient.
 // For tokens that require a zero allowance before a nonzero approval, submit
 // and settle a separate Approve with zero before calling EnsureAllowance.
-func (w *ERC20Writer) EnsureAllowance(ctx context.Context, spender common.Address, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC20Writer) EnsureAllowance(ctx context.Context, spender common.Address, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(amount); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	current, err := w.Allowance(ctx, w.wallet.Address(), spender)
 	if err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	if current.Cmp(amount) >= 0 {
-		return evmkit.Completed()
+		return evmkit.Completed(), nil
 	}
 
 	return w.Approve(ctx, spender, amount, opts...)
 }
 
 // Permit submits an EIP-2612 approval signed by the owner.
-func (w *ERC20Writer) Permit(ctx context.Context, owner, spender common.Address, amount, deadline *big.Int, v uint8, r, s [32]byte, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC20Writer) Permit(ctx context.Context, owner, spender common.Address, amount, deadline *big.Int, v uint8, r, s [32]byte, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(deadline); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	return w.amountWrite(ctx, amount, "permit", []any{owner, spender, amount, deadline, v, r, s}, opts)

@@ -17,6 +17,11 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
+// FromHex parses a secp256k1 private key. The key is omitted from errors.
+func FromHex(key string) (evmkit.Signer, error) {
+	return evmkit.PrivateKey(key)
+}
+
 const maxKeystoreSize = 4 << 20
 
 // Keystore unlocks an Ethereum V3 JSON keystore file with its password.

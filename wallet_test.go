@@ -32,9 +32,9 @@ func TestSendAndRecoverLostReply(t *testing.T) {
 
 	chain.Faults(evmtest.TimeoutAfterAccept())
 
-	first := wallet.Send(ctx, e, evmkit.Key("invoice-1"))
-	if !errors.Is(first.Err(), evmkit.ErrBroadcastUnknown) {
-		t.Fatalf("send error = %v; want ErrBroadcastUnknown", first.Err())
+	first, firstErr := wallet.Send(ctx, e, evmkit.Key("invoice-1"))
+	if !errors.Is(firstErr, evmkit.ErrBroadcastUnknown) {
+		t.Fatalf("send error = %v; want ErrBroadcastUnknown", firstErr)
 	}
 
 	hash, _ := first.Hash()
@@ -42,7 +42,10 @@ func TestSendAndRecoverLostReply(t *testing.T) {
 		t.Fatal("unknown outcome must include signed hash")
 	}
 
-	replayed := wallet.Send(ctx, e, evmkit.Key("invoice-1"))
+	replayed, replayedErr := wallet.Send(ctx, e, evmkit.Key("invoice-1"))
+	if replayedErr != nil {
+		t.Fatal(replayedErr)
+	}
 
 	got, err := replayed.Hash()
 	if err != nil || got != hash {
@@ -63,7 +66,7 @@ func TestSendAndRecoverLostReply(t *testing.T) {
 	evmtest.AssertBalance(t, chain, bob.Address(), units.Ether("10001"))
 
 	e.Value = units.Ether("2")
-	if err := wallet.Send(ctx, e, evmkit.Key("invoice-1")).Err(); !errors.Is(err, evmkit.ErrKeyReused) {
+	if _, err := wallet.Send(ctx, e, evmkit.Key("invoice-1")); !errors.Is(err, evmkit.ErrKeyReused) {
 		t.Fatalf("key conflict = %v", err)
 	}
 }
@@ -80,10 +83,16 @@ func TestConcurrentWalletsShareNonceAllocation(t *testing.T) {
 	for i := range pending {
 		group.Go(func() {
 			wallet := chain.Client().WithSigner(alice)
-			pending[i] = wallet.Send(t.Context(), evmkit.Tx{
+
+			var err error
+
+			pending[i], err = wallet.Send(t.Context(), evmkit.Tx{
 				To:    bob.Address(),
 				Value: units.Ether("0.1"),
 			}, evmkit.Key(fmt.Sprintf("p-%d", i)))
+			if err != nil {
+				t.Error(err)
+			}
 		})
 	}
 
@@ -92,8 +101,8 @@ func TestConcurrentWalletsShareNonceAllocation(t *testing.T) {
 	used := make(map[uint64]bool)
 
 	for _, p := range pending {
-		if err := p.Err(); err != nil {
-			t.Fatal(err)
+		if p == nil {
+			t.Fatal("missing pending transaction")
 		}
 
 		n := p.Nonce()
@@ -121,10 +130,13 @@ func TestDryRunKeepsNonce(t *testing.T) {
 
 	wallet := chain.Client().WithSigner(alice)
 	for range 2 {
-		p := wallet.Send(t.Context(), evmkit.Tx{
+		p, pErr := wallet.Send(t.Context(), evmkit.Tx{
 			To:    bob.Address(),
 			Value: units.Ether("1"),
 		})
+		if pErr != nil {
+			t.Fatal(pErr)
+		}
 
 		r, err := p.Wait(t.Context())
 		if err != nil || !r.DryRun || p.Nonce() != 0 {
@@ -145,12 +157,12 @@ func TestDroppedBroadcastIsReplayed(t *testing.T) {
 
 	chain.Faults(evmtest.DropNextBroadcast())
 
-	p := chain.Client().WithSigner(alice).Send(ctx, evmkit.Tx{
+	p, pErr := chain.Client().WithSigner(alice).Send(ctx, evmkit.Tx{
 		To:    bob.Address(),
 		Value: units.Ether("2"),
 	})
-	if !errors.Is(p.Err(), evmkit.ErrBroadcastUnknown) {
-		t.Fatal(p.Err())
+	if !errors.Is(pErr, evmkit.ErrBroadcastUnknown) {
+		t.Fatal(pErr)
 	}
 
 	result := make(chan error, 1)
@@ -192,11 +204,11 @@ func ExampleWallet_Send() {
 	alice, bob := chain.Account("alice"), chain.Account("bob")
 	wallet := chain.Client().WithSigner(alice)
 
-	pending := wallet.Send(ctx, evmkit.Tx{
+	pending, err := wallet.Send(ctx, evmkit.Tx{
 		To:    bob.Address(),
 		Value: units.Ether("1"),
 	}, evmkit.Key("invoice-42"))
-	if err = pending.Err(); err != nil {
+	if err != nil {
 		panic(err)
 	}
 
@@ -226,53 +238,64 @@ func TestWalletDeploymentAndSimulationValidation(t *testing.T) {
 		{
 			name: "missing recipient",
 			call: func() error {
-				return wallet.Send(ctx, evmkit.Tx{}).Err()
+				_, err := wallet.Send(ctx, evmkit.Tx{})
+				return err
 			},
 			want: evmkit.ErrMissingRecipient,
 		},
 		{
 			name: "negative transfer",
 			call: func() error {
-				return wallet.Send(ctx, evmkit.Tx{
+				_, err := wallet.Send(ctx, evmkit.Tx{
 					To:    bob.Address(),
 					Value: big.NewInt(-1),
-				}).Err()
+				})
+
+				return err
 			},
 		},
 		{
 			name: "empty deployment",
 			call: func() error {
-				return wallet.DeployCode(ctx, nil).Err()
+				_, err := wallet.DeployCode(ctx, nil)
+				return err
 			},
 		},
 		{
 			name: "wrong legacy constructor type",
 			call: func() error {
-				return wallet.Deploy(ctx, []byte{0x00}, 1).Err()
+				_, err := wallet.Deploy(ctx, []byte{0x00}, 1)
+				return err
 			},
 		},
 		{
 			name: "broadcast within SQL transaction",
 			call: func() error {
-				return wallet.Send(ctx, evmkit.Tx{
+				_, err := wallet.Send(ctx, evmkit.Tx{
 					To: bob.Address(),
-				}, evmkit.InTx(new(sql.Tx))).Err()
+				}, evmkit.InTx(new(sql.Tx)))
+
+				return err
 			},
 		},
 		{
 			name: "nonce overflow",
 			call: func() error {
-				return wallet.Send(ctx, evmkit.Tx{
+				_, err := wallet.Send(ctx, evmkit.Tx{
 					To: bob.Address(),
-				}, evmkit.Nonce(math.MaxUint64)).Err()
+				}, evmkit.Nonce(math.MaxUint64))
+
+				return err
 			},
 		},
 		{
 			name: "wallet without signer",
 			call: func() error {
-				return client.WithSigner(nil).Send(ctx, evmkit.Tx{
+				_, err := client.WithSigner(nil).Send(ctx, evmkit.Tx{
 					To: bob.Address(),
-				}).Err()
+				})
+
+				return err
 			},
 		},
 	} {
@@ -304,7 +327,68 @@ func TestWalletDeploymentAndSimulationValidation(t *testing.T) {
 		Value: units.Ether("100000"),
 		Gas:   21000,
 	}
-	if err := wallet.Send(ctx, noFunds, evmkit.NoSimulate(), evmkit.NoEstimate()).Err(); !errors.Is(err, evmkit.ErrInsufficientFunds) {
+	if _, err := wallet.Send(ctx, noFunds, evmkit.NoSimulate(), evmkit.NoEstimate()); !errors.Is(err, evmkit.ErrInsufficientFunds) {
 		t.Fatalf("insufficient funds = %v", err)
+	}
+}
+
+func BenchmarkPrepareWallet(b *testing.B) {
+	chain := evmtest.New(b)
+	wallet := chain.Client().WithSigner(chain.Account("alice"))
+	tx := evmkit.Tx{
+		To:       chain.Account("bob").Address(),
+		Gas:      21_000,
+		GasPrice: units.Gwei(2),
+	}
+	ctx := b.Context()
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for range b.N {
+		if _, err := wallet.Prepare(ctx, tx, evmkit.NoSimulate()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkDialWallet(b *testing.B) {
+	chain := evmtest.New(b)
+	ctx := b.Context()
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for range b.N {
+		client, err := evmkit.Dial(ctx, chain.URL(), evmkit.WithTransport(chain.Transport()))
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		if err := client.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkJournalKeyLookup(b *testing.B) {
+	chain := evmtest.New(b)
+	wallet := chain.Client().WithSigner(chain.Account("alice"))
+	ctx := b.Context()
+	tx := evmkit.Tx{
+		To:       chain.Account("bob").Address(),
+		Gas:      21_000,
+		GasPrice: units.Gwei(2),
+	}
+
+	if _, err := wallet.Prepare(ctx, tx, evmkit.Key("existing"), evmkit.NoSimulate()); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for range b.N {
+		if _, err := wallet.Pending(ctx, "existing"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

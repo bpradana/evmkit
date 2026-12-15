@@ -20,10 +20,10 @@ type WrappedNativeReader struct {
 	wrapper *contract.Contract
 }
 
-// WrappedNative binds a WETH9-compatible contract at an explicit address.
-func WrappedNative(c *evmkit.Client, address common.Address) *WrappedNativeReader {
+// NewWrappedNative binds a WETH9-compatible contract at an explicit address.
+func NewWrappedNative(c *evmkit.Client, address common.Address) *WrappedNativeReader {
 	return &WrappedNativeReader{
-		ERC20Reader: ERC20(c, address),
+		ERC20Reader: NewERC20(c, address),
 		wrapper:     contract.MustFromABI(c, address, wrappedNativeABI),
 	}
 }
@@ -43,18 +43,18 @@ func (r *WrappedNativeReader) WithWallet(w *evmkit.Wallet) *WrappedNativeWriter 
 }
 
 // Deposit wraps the given native amount, in the chain's smallest unit, for the signer.
-func (w *WrappedNativeWriter) Deposit(ctx context.Context, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *WrappedNativeWriter) Deposit(ctx context.Context, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(amount); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	return contract.WriteValue(ctx, w.wrapper, w.wallet, amount, "deposit", nil, opts...)
 }
 
 // Withdraw burns the signer's wrapped units and returns the native currency to the signer.
-func (w *WrappedNativeWriter) Withdraw(ctx context.Context, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *WrappedNativeWriter) Withdraw(ctx context.Context, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(amount); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	return contract.Write(ctx, w.wrapper, w.wallet, "withdraw", []any{amount}, opts...)

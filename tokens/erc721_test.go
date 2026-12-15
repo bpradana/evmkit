@@ -24,7 +24,7 @@ func TestERC721ReadAndIDValidation(t *testing.T) {
 	})
 
 	a := common.HexToAddress("0x123")
-	erc721 := ERC721(c, a)
+	erc721 := NewERC721(c, a)
 
 	owner, err := erc721.OwnerOf(t.Context(), big.NewInt(1))
 	if err != nil || owner != common.HexToAddress("0x11") {
@@ -35,7 +35,7 @@ func TestERC721ReadAndIDValidation(t *testing.T) {
 		t.Fatal("nil token id accepted")
 	}
 
-	if err = erc721.WithWallet(c.WithSigner(nil)).Approve(t.Context(), owner, nil).Err(); err == nil {
+	if _, err = erc721.WithWallet(c.WithSigner(nil)).Approve(t.Context(), owner, nil); err == nil {
 		t.Fatal("nil ERC-721 token id accepted")
 	}
 }

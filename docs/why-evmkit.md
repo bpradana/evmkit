@@ -141,8 +141,11 @@ Configure a durable journal on the wallet’s client and save `paymentID` with t
 
 <!-- go:check (ctx context.Context, wallet *evmkit.Wallet, tokenAddress, recipient common.Address, amount *big.Int, paymentID string) error -->
 ```go
-token := tokens.ERC20(wallet.Client(), tokenAddress).WithWallet(wallet)
-payment := token.Transfer(ctx, recipient, amount, evmkit.Key(paymentID))
+token := tokens.NewERC20(wallet.Client(), tokenAddress).WithWallet(wallet)
+payment, err := token.Transfer(ctx, recipient, amount, evmkit.Key(paymentID))
+if err != nil {
+	return err
+}
 
 receipt, err := payment.Wait(ctx, evmkit.Confirmations(2))
 if err != nil {

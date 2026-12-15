@@ -60,7 +60,7 @@ func TestSQLiteAtomicPrepareAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = w.SendRaw(ctx, signed).Err(); !errors.Is(err, evmkit.ErrJournal) {
+	if _, err = w.SendRaw(ctx, signed); !errors.Is(err, evmkit.ErrJournal) {
 		t.Fatalf("uncommitted send: %v", err)
 	}
 
@@ -68,9 +68,9 @@ func TestSQLiteAtomicPrepareAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := w.SendRaw(ctx, signed)
-	if err = p.Err(); err != nil {
-		t.Fatal(err)
+	p, pErr := w.SendRaw(ctx, signed)
+	if pErr != nil {
+		t.Fatal(pErr)
 	}
 
 	c.Mine(1)
@@ -193,7 +193,10 @@ func TestSQLiteRolledBackPrepareDoesNotConsumeNonce(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var next *evmkit.Pending
+			var (
+				next    *evmkit.Pending
+				sendErr error
+			)
 
 			if prepareAgain {
 				signed, err := w.Prepare(ctx, payment, evmkit.Key("new-payment"))
@@ -201,13 +204,13 @@ func TestSQLiteRolledBackPrepareDoesNotConsumeNonce(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				next = w.SendRaw(ctx, signed)
+				next, sendErr = w.SendRaw(ctx, signed)
 			} else {
-				next = w.Send(ctx, payment, evmkit.Key("new-payment"))
+				next, sendErr = w.Send(ctx, payment, evmkit.Key("new-payment"))
 			}
 
-			if next.Err() != nil || next.Nonce() != rolledBack.Nonce() {
-				t.Fatalf("nonce after rollback = %d, %v; want %d", next.Nonce(), next.Err(), rolledBack.Nonce())
+			if sendErr != nil || next.Nonce() != rolledBack.Nonce() {
+				t.Fatalf("attempt after rollback = %v, %v; want nonce %d", next, sendErr, rolledBack.Nonce())
 			}
 
 			open, err := store.Open(ctx, alice.Address())
@@ -262,5 +265,46 @@ func TestSQLiteMigrationAddsNonceIndex(t *testing.T) {
 
 	if rows.Next() || rows.Err() != nil {
 		t.Fatalf("unexpected index results: %v", rows.Err())
+	}
+}
+
+func TestSQLiteStoreReopensPreparedAttempt(t *testing.T) {
+	db, store := openSQLite(t)
+	chain := evmtest.New(t, evmkit.WithStore(store))
+	alice, bob := chain.Account("alice"), chain.Account("bob")
+	ctx := t.Context()
+	payment := evmkit.Tx{
+		To:    bob.Address(),
+		Value: units.Ether("1"),
+	}
+
+	first, err := chain.Client().WithSigner(alice).Prepare(ctx, payment, evmkit.Key("sqlite-prepared"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := sqljournal.New(db, sqljournal.SQLite, chain.Client().ChainID())
+
+	client, err := evmkit.Dial(ctx, chain.URL(), evmkit.WithTransport(chain.Transport()), evmkit.WithStore(reopened))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = client.Close()
+	})
+
+	wallet := client.WithSigner(alice)
+
+	pending, err := wallet.Send(ctx, payment, evmkit.Key("sqlite-prepared"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chain.Mine(1)
+
+	receipt, err := pending.Wait(ctx)
+	if err != nil || receipt.TxHash != first.Hash() {
+		t.Fatalf("recovered receipt = %v, %v", receipt, err)
 	}
 }

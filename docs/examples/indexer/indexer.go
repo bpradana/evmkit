@@ -48,7 +48,7 @@ func Run(ctx context.Context, c *evmkit.Client, token common.Address, start uint
 		return err
 	}
 
-	stream := tokens.ERC20(c, token).Transfers(ctx, tokens.TransferFilter{})
+	stream := tokens.NewERC20(c, token).Transfers(ctx, tokens.TransferFilter{})
 
 	from := start
 	if len(saved) > 0 {

@@ -1,6 +1,6 @@
 # Transactions and recovery
 
-A wallet combines a client and a signer. A call to `Wallet.Send` prepares, signs, journals, and broadcasts synchronously. It returns a `Pending` before inclusion. Check `Pending.Err()`, `Hash()`, or `Wait()` to surface submission failures.
+A wallet combines a client and a signer. A call to `Wallet.Send` prepares, signs, journals, and broadcasts synchronously. It returns `(*Pending, error)` before inclusion. A non-nil handle alongside an error can identify a prepared attempt or an uncertain broadcast. [Recover a transaction](recovery.md)
 
 ## Select a signer and mode
 
@@ -49,7 +49,7 @@ A successful network receipt establishes inclusion at the requested confirmation
 
 `SpeedUp` signs a higher-fee attempt at the same nonce. It raises the old fee and takes the current base fee or suggested legacy gas price into account. It refuses to sign when the journal records a competing payment at that nonce. `AutoSpeedUp` accepts an interval and caller-supplied fee cap. `Cancel` submits a higher-fee zero-value self-transfer at that nonce. Both attempts can coexist at providers until one is included. The original can still win the race.
 
-Call `Resolve` on the original pending handle to wait for finality and determine the journaled outcome. It reports `Executed` or `Cancelled` when it can establish that outcome. A returned error or an externally replaced transaction may require additional reconciliation. [Journal inspection](cli.md#inspect-or-repair-a-redis-journal)
+Call `Resolve` on the original pending handle to wait for finality and determine the journaled outcome. It reports `Executed` or `Cancelled` when it can establish that outcome. A returned error or an externally replaced transaction may require additional reconciliation. [Journal inspection](cli.md#inspect-or-repair-a-transaction-store)
 
 For EIP-7702, a speed-up keeps the original authorization list, and a cancellation uses an EIP-1559 self-transfer. `Delegate(address)` signs a self-sponsored authorization after the wallet reserves the outer nonce. Keyed retries reuse the operation even if the authority nonce has advanced.
 

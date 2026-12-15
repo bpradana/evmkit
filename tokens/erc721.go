@@ -26,8 +26,8 @@ type ERC721Reader struct {
 	c *contract.Contract
 }
 
-// ERC721 binds an ERC-721 contract.
-func ERC721(c *evmkit.Client, a common.Address) *ERC721Reader {
+// NewERC721 binds an ERC-721 contract.
+func NewERC721(c *evmkit.Client, a common.Address) *ERC721Reader {
 	return &ERC721Reader{
 		contract.MustFromABI(c, a, erc721ABI),
 	}
@@ -94,24 +94,24 @@ func (r *ERC721Reader) WithWallet(w *evmkit.Wallet) *ERC721Writer {
 }
 
 // SafeTransferFrom transfers a token and checks the receiving contract.
-func (w *ERC721Writer) SafeTransferFrom(ctx context.Context, from, to common.Address, id *big.Int, data []byte, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC721Writer) SafeTransferFrom(ctx context.Context, from, to common.Address, id *big.Int, data []byte, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(id); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	return contract.Write(ctx, w.c, w.wallet, "safeTransferFrom", []any{from, to, id, data}, opts...)
 }
 
 // Approve authorizes a recipient to transfer a token.
-func (w *ERC721Writer) Approve(ctx context.Context, to common.Address, id *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC721Writer) Approve(ctx context.Context, to common.Address, id *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(id); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	return contract.Write(ctx, w.c, w.wallet, "approve", []any{to, id}, opts...)
 }
 
 // SetApprovalForAll sets the operator approval flag.
-func (w *ERC721Writer) SetApprovalForAll(ctx context.Context, operator common.Address, approved bool, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC721Writer) SetApprovalForAll(ctx context.Context, operator common.Address, approved bool, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return contract.Write(ctx, w.c, w.wallet, "setApprovalForAll", []any{operator, approved}, opts...)
 }

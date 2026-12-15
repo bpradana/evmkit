@@ -40,6 +40,7 @@ type Client struct {
 	closeOnce    sync.Once
 	closeErr     error
 	requestID    atomic.Uint64
+	rpcSlots     chan struct{}
 	rotation     atomic.Uint64
 	rawEth       *ethclient.Client
 	routedEth    *ethclient.Client
@@ -69,6 +70,7 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 		cfg:      s.Config,
 		life:     life,
 		cancel:   cancel,
+		rpcSlots: make(chan struct{}, s.RPCConcurrency),
 	}
 	if c.transport == nil {
 		c.transport = &defaultTransport{
@@ -80,10 +82,6 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 			},
 			ws: make(map[string]*gethrpc.Client),
 		}
-	}
-
-	if c.journal == nil {
-		c.journal = NewMemoryJournal()
 	}
 
 	for _, url := range s.RPC {
@@ -99,7 +97,8 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 	var errs []error
 
 	for _, ep := range c.endpoints {
-		if err := c.verifyEndpoint(ctx, ep, c.chain.ID); err != nil {
+		id, err := c.endpointChainID(ctx, ep, c.chain.ID)
+		if err != nil {
 			if errors.Is(err, ErrWrongChain) {
 				return nil, errors.Join(err, c.Close())
 			}
@@ -110,25 +109,25 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 		}
 
 		if c.chain.ID == 0 {
-			resp, err := c.attempt(ctx, ep, &Request{
-				Method: "eth_chainId",
-				Header: make(http.Header),
-			})
+			c.chain = chains.Lookup(id)
+		}
+	}
 
-			var id hexutil.Uint64
-			if err == nil {
-				err = json.Unmarshal(resp.Result, &id)
-			}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(err, c.Close())
+	}
 
-			if err != nil || id == 0 {
-				ep.verified.Store(false)
-
-				errs = append(errs, ErrUnavailable)
-
-				continue
-			}
-
-			c.chain = chains.Lookup(uint64(id))
+	if c.cfg.Mode == "live" {
+		switch {
+		case c.store != nil && c.store.ChainID() != c.chain.ID:
+			return nil, errors.Join(ErrWrongChain, c.Close())
+		case c.store != nil:
+			c.journal = c.store
+		case c.journal == nil && c.nonce == nil:
+			memory := NewMemoryStore(c.chain.ID)
+			c.store, c.journal = memory, memory
+		case c.journal == nil:
+			c.journal = NewMemoryJournal()
 		}
 	}
 
@@ -178,6 +177,10 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 		}
 
 		c.ownedENS, c.ens = ens, ens
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(err, c.Close())
 	}
 
 	if c.cfg.AutoBatch {

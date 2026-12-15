@@ -27,7 +27,7 @@ func TestERC20AmountsAndAllowanceSkip(t *testing.T) {
 		_ = c.Close()
 	})
 
-	token := ERC20(c, common.HexToAddress("0x1"))
+	token := NewERC20(c, common.HexToAddress("0x1"))
 
 	amount, err := token.Parse(t.Context(), "25.50")
 	if err != nil || amount.Int64() != 25500000 {
@@ -39,7 +39,13 @@ func TestERC20AmountsAndAllowanceSkip(t *testing.T) {
 	}
 
 	w := token.WithWallet(c.WithSigner(nil))
-	if r, err := w.EnsureAllowance(t.Context(), common.HexToAddress("0x2"), big.NewInt(100)).Wait(t.Context()); err != nil || r == nil || r.Receipt == nil || !r.NoOp || r.BlockNumber != nil {
+
+	p, err := w.EnsureAllowance(t.Context(), common.HexToAddress("0x2"), big.NewInt(100))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if r, err := p.Wait(t.Context()); err != nil || r == nil || r.Receipt == nil || !r.NoOp || r.BlockNumber != nil {
 		t.Fatalf("allowance no-op = %v, %v", r, err)
 	}
 
@@ -49,7 +55,7 @@ func TestERC20AmountsAndAllowanceSkip(t *testing.T) {
 		}
 	}
 
-	if err := w.Transfer(t.Context(), common.Address{}, big.NewInt(-1)).Err(); err == nil {
+	if _, err := w.Transfer(t.Context(), common.Address{}, big.NewInt(-1)); err == nil {
 		t.Fatal("negative amount accepted")
 	}
 
@@ -78,7 +84,7 @@ func TestAddBalanceOfReturnsTypedResult(t *testing.T) {
 		_ = client.Close()
 	})
 
-	token := ERC20(client, common.HexToAddress("0x1234"))
+	token := NewERC20(client, common.HexToAddress("0x1234"))
 	batch := client.Multi(t.Context())
 
 	value := token.AddBalanceOf(batch, common.HexToAddress("0x456"))
@@ -101,7 +107,7 @@ func TestAddBalanceOfReturnsTypedResult(t *testing.T) {
 func TestTransferAmountVerifiesAssetBeforeSigning(t *testing.T) {
 	client, signer := dryRunTokenSigner(t)
 	address := common.HexToAddress("0x1234")
-	reader := ERC20(client, address)
+	reader := NewERC20(client, address)
 	reader.decimals, reader.cached = 6, true
 	writer := reader.WithWallet(client.WithSigner(signer))
 	recipient := common.HexToAddress("0x5678")
@@ -116,7 +122,11 @@ func TestTransferAmountVerifiesAssetBeforeSigning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pending := writer.TransferAmount(t.Context(), recipient, amount)
+	pending, pendingErr := writer.TransferAmount(t.Context(), recipient, amount)
+	if pendingErr != nil {
+		t.Fatal(pendingErr)
+	}
+
 	assertTokenTx(t, signer, pending, address, new(big.Int), "transfer(address,uint256)",
 		addressWord(recipient), uintWord(big.NewInt(1_500_000)),
 	)
@@ -141,12 +151,44 @@ func TestTransferAmountVerifiesAssetBeforeSigning(t *testing.T) {
 			Decimals: 18,
 		},
 	} {
-		if err := writer.TransferAmount(t.Context(), recipient, invalid).Err(); !errors.Is(err, units.ErrIncompatibleAmount) {
+		if _, err := writer.TransferAmount(t.Context(), recipient, invalid); !errors.Is(err, units.ErrIncompatibleAmount) {
 			t.Fatalf("mismatched asset returned %v", err)
 		}
 	}
 
 	if signer.latest != previous {
 		t.Fatal("an incompatible amount reached the signer")
+	}
+}
+
+func TestERC20WriteSimulationResult(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		output   []byte
+		rejected bool
+	}{
+		{
+			name: "legacy no return",
+		},
+		{
+			name:   "true",
+			output: append(make([]byte, 31), 1),
+		},
+		{
+			name:     "false",
+			output:   make([]byte, 32),
+			rejected: true,
+		},
+		{
+			name:     "malformed",
+			output:   []byte{1},
+			rejected: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkERC20Result(tc.output); errors.Is(err, ErrERC20Result) != tc.rejected {
+				t.Fatalf("result = %v, want rejected %t", err, tc.rejected)
+			}
+		})
 	}
 }

@@ -279,12 +279,12 @@ func assign(dest, src reflect.Value, field string) error {
 }
 
 // Write ABI-encodes a wallet transaction with zero native value.
-func Write(ctx context.Context, c *Contract, w *evmkit.Wallet, method string, args []any, opts ...evmkit.TxOption) *evmkit.Pending {
+func Write(ctx context.Context, c *Contract, w *evmkit.Wallet, method string, args []any, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return c.Method(method, args...).Send(ctx, w, opts...)
 }
 
 // WriteValue ABI-encodes a wallet transaction with an optional native value.
-func WriteValue(ctx context.Context, c *Contract, w *evmkit.Wallet, value *big.Int, method string, args []any, opts ...evmkit.TxOption) *evmkit.Pending {
+func WriteValue(ctx context.Context, c *Contract, w *evmkit.Wallet, value *big.Int, method string, args []any, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return c.Method(method, args...).SendValue(ctx, w, value, opts...)
 }
 
@@ -307,14 +307,14 @@ func (c *Contract) Method(name string, args ...any) MethodCall {
 }
 
 // Send submits the method call with zero native value.
-func (m MethodCall) Send(ctx context.Context, w *evmkit.Wallet, opts ...evmkit.TxOption) *evmkit.Pending {
+func (m MethodCall) Send(ctx context.Context, w *evmkit.Wallet, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return m.SendValue(ctx, w, nil, opts...)
 }
 
 // SendValue submits the method call with the supplied native value in wei.
-func (m MethodCall) SendValue(ctx context.Context, w *evmkit.Wallet, value *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (m MethodCall) SendValue(ctx context.Context, w *evmkit.Wallet, value *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if m.err != nil {
-		return evmkit.Failed(m.err)
+		return nil, m.err
 	}
 
 	return w.Send(ctx, evmkit.Tx{

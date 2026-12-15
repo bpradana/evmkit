@@ -137,11 +137,12 @@ func checkKey(pass *analysis.Pass) (any, error) {
 }
 
 func pendingResult(pass *analysis.Pass, expr ast.Expr) bool {
-	if t := pass.TypesInfo.TypeOf(expr); t != nil {
-		return t.String() == "*"+evmkitPath+".Pending"
+	t := pass.TypesInfo.TypeOf(expr)
+	if results, ok := t.(*types.Tuple); ok && results.Len() > 0 {
+		t = results.At(0).Type()
 	}
 
-	return false
+	return t != nil && t.String() == "*"+evmkitPath+".Pending"
 }
 
 func checkDiscard(pass *analysis.Pass) (any, error) {
@@ -154,6 +155,12 @@ func checkDiscard(pass *analysis.Pass) (any, error) {
 				}
 			case *ast.AssignStmt:
 				if len(stmt.Lhs) != len(stmt.Rhs) {
+					if len(stmt.Rhs) == 1 && pendingResult(pass, stmt.Rhs[0]) {
+						if id, ok := stmt.Lhs[0].(*ast.Ident); ok && id.Name == "_" {
+							pass.Reportf(id.Pos(), "discarded Pending; check Err, Hash, or Wait")
+						}
+					}
+
 					break
 				}
 

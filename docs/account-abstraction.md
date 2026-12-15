@@ -80,15 +80,18 @@ First approve the Permit2 contract on the ERC-20 token. Then sign a Permit2 allo
 
 <!-- go:check (ctx context.Context, owner, relayer *evmkit.Wallet, token, spender common.Address, amount *big.Int, expiration uint64, deadline *big.Int, operationID string) error -->
 ```go
-issuer := tokens.Permit2(owner)
+issuer := tokens.NewPermit2(owner)
 
 permit, signature, err := issuer.SignPermit(ctx, token, spender, amount, expiration, deadline)
 if err != nil {
 	return err
 }
 
-submitter := tokens.Permit2(relayer)
-pending := submitter.Permit(ctx, owner.Address(), permit, signature, evmkit.Key(operationID))
+submitter := tokens.NewPermit2(relayer)
+pending, err := submitter.Permit(ctx, owner.Address(), permit, signature, evmkit.Key(operationID))
+if err != nil {
+	return err
+}
 
 receipt, err := pending.Wait(ctx)
 if err != nil {

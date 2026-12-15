@@ -90,3 +90,27 @@ func TestBackoffBounds(t *testing.T) {
 		t.Fatalf("cap = %s", d)
 	}
 }
+
+func TestDialVerifiesPrimaryAndFallback(t *testing.T) {
+	var primaryCalls, fallbackCalls int
+
+	c, err := Dial(t.Context(), "http://primary.invalid", WithRPC("http://fallback.invalid"), usingScript(
+		func(_ context.Context, endpoint string, req wireRequest) (any, error) {
+			if req.Method != "eth_chainId" {
+				t.Fatalf("unexpected RPC %s", req.Method)
+			}
+
+			if endpoint == "http://primary.invalid" {
+				primaryCalls++
+				return "0x1", nil
+			}
+
+			fallbackCalls++
+
+			return "0x2", nil
+		},
+	))
+	if c != nil || !errors.Is(err, ErrWrongChain) || primaryCalls != 1 || fallbackCalls != 1 {
+		t.Fatalf("dial = %v, %v, primary calls = %d, fallback calls = %d", c, err, primaryCalls, fallbackCalls)
+	}
+}

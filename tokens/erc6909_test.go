@@ -10,7 +10,7 @@ import (
 func TestERC6909ReadsBalancesAndPermissions(t *testing.T) {
 	client, fake := tokenRPC(t, uintWord(big.NewInt(12)), uintWord(big.NewInt(9)), uintWord(big.NewInt(1)))
 	address, owner, spender := common.HexToAddress("0x1111"), common.HexToAddress("0x22"), common.HexToAddress("0x33")
-	token := ERC6909(client, address)
+	token := NewERC6909(client, address)
 	id := new(big.Int).Lsh(big.NewInt(1), 255)
 
 	if token.Address() != address {
@@ -56,26 +56,49 @@ func TestERC6909ReadsBalancesAndPermissions(t *testing.T) {
 func TestERC6909WritesTransfersAndPermissions(t *testing.T) {
 	client, signer := dryRunTokenSigner(t)
 	address, from, to := common.HexToAddress("0x1111"), common.HexToAddress("0x22"), common.HexToAddress("0x33")
-	writer := ERC6909(client, address).WithWallet(client.WithSigner(signer))
+	writer := NewERC6909(client, address).WithWallet(client.WithSigner(signer))
 	id, amount, zero := new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(5), new(big.Int)
 
-	assertTokenTx(t, signer, writer.Transfer(t.Context(), to, id, amount), address, zero,
+	pending1, err := writer.Transfer(t.Context(), to, id, amount)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending1, address, zero,
 		"transfer(address,uint256,uint256)", addressWord(to), uintWord(id), uintWord(amount))
-	assertTokenTx(t, signer, writer.TransferFrom(t.Context(), from, to, id, amount), address, zero,
+
+	pending2, err := writer.TransferFrom(t.Context(), from, to, id, amount)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending2, address, zero,
 		"transferFrom(address,address,uint256,uint256)", addressWord(from), addressWord(to), uintWord(id), uintWord(amount))
-	assertTokenTx(t, signer, writer.Approve(t.Context(), to, id, zero), address, zero,
+
+	pending3, err := writer.Approve(t.Context(), to, id, zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending3, address, zero,
 		"approve(address,uint256,uint256)", addressWord(to), uintWord(id), uintWord(zero))
-	assertTokenTx(t, signer, writer.SetOperator(t.Context(), to, false), address, zero,
+
+	pending4, err := writer.SetOperator(t.Context(), to, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending4, address, zero,
 		"setOperator(address,bool)", addressWord(to), common.Hash{})
 
 	previous := signer.latest
 	oversize := new(big.Int).Lsh(big.NewInt(1), 256)
 
-	if err := writer.Transfer(t.Context(), to, oversize, amount).Err(); err == nil {
+	if _, err := writer.Transfer(t.Context(), to, oversize, amount); err == nil {
 		t.Fatal("accepted oversized token ID")
 	}
 
-	if err := writer.TransferFrom(t.Context(), from, to, id, big.NewInt(-1)).Err(); err == nil {
+	if _, err := writer.TransferFrom(t.Context(), from, to, id, big.NewInt(-1)); err == nil {
 		t.Fatal("accepted negative transfer amount")
 	}
 

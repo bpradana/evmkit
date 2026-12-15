@@ -33,3 +33,10 @@ The generated [Go API reference](https://pkg.go.dev/github.com/bpradana/evmkit) 
 - [FAQ](faq.md)
 - [Glossary](glossary.md)
 - [Account abstraction and signed permissions](account-abstraction.md)
+
+- [Transaction storage](storage.md)
+- [Recovery and inspection](recovery.md)
+- [Architecture and migration inventory](architecture.md)
+- [Observability](observability.md)
+
+- [Verification and benchmark results](verification.md)

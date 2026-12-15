@@ -25,7 +25,7 @@ func TestERC1155ReadAndBatchValidation(t *testing.T) {
 
 	a := common.HexToAddress("0x123")
 	owner := common.HexToAddress("0x11")
-	erc1155 := ERC1155(c, a)
+	erc1155 := NewERC1155(c, a)
 
 	balance, err := erc1155.BalanceOf(t.Context(), owner, big.NewInt(2))
 	if err != nil || balance.Int64() != 7 {
@@ -37,7 +37,7 @@ func TestERC1155ReadAndBatchValidation(t *testing.T) {
 	}
 
 	wallet := c.WithSigner(nil)
-	if err = erc1155.WithWallet(wallet).SafeBatchTransferFrom(t.Context(), a, owner, []*big.Int{big.NewInt(1)}, []*big.Int{big.NewInt(-1)}, nil).Err(); err == nil {
+	if _, err = erc1155.WithWallet(wallet).SafeBatchTransferFrom(t.Context(), a, owner, []*big.Int{big.NewInt(1)}, []*big.Int{big.NewInt(-1)}, nil); err == nil {
 		t.Fatal("negative NFT amount accepted")
 	}
 }

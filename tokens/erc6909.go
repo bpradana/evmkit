@@ -24,8 +24,8 @@ type ERC6909Reader struct {
 	c *contract.Contract
 }
 
-// ERC6909 binds an ERC-6909 multi-token contract.
-func ERC6909(c *evmkit.Client, address common.Address) *ERC6909Reader {
+// NewERC6909 binds an ERC-6909 multi-token contract.
+func NewERC6909(c *evmkit.Client, address common.Address) *ERC6909Reader {
 	return &ERC6909Reader{
 		c: contract.MustFromABI(c, address, erc6909ABI),
 	}
@@ -97,32 +97,32 @@ func (r *ERC6909Reader) WithWallet(w *evmkit.Wallet) *ERC6909Writer {
 }
 
 // Transfer sends units of a token ID from the signer to the receiver.
-func (w *ERC6909Writer) Transfer(ctx context.Context, receiver common.Address, id, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC6909Writer) Transfer(ctx context.Context, receiver common.Address, id, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.writeAmount(ctx, "transfer", id, amount, []any{receiver, id, amount}, opts)
 }
 
 // TransferFrom sends units using the signer's per-ID allowance or operator permission.
-func (w *ERC6909Writer) TransferFrom(ctx context.Context, sender, receiver common.Address, id, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC6909Writer) TransferFrom(ctx context.Context, sender, receiver common.Address, id, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.writeAmount(ctx, "transferFrom", id, amount, []any{sender, receiver, id, amount}, opts)
 }
 
 // Approve sets the allowance for a spender and a single token ID.
-func (w *ERC6909Writer) Approve(ctx context.Context, spender common.Address, id, amount *big.Int, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC6909Writer) Approve(ctx context.Context, spender common.Address, id, amount *big.Int, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.writeAmount(ctx, "approve", id, amount, []any{spender, id, amount}, opts)
 }
 
 // SetOperator sets the spender's permission to manage all of the signer's token IDs.
-func (w *ERC6909Writer) SetOperator(ctx context.Context, spender common.Address, approved bool, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC6909Writer) SetOperator(ctx context.Context, spender common.Address, approved bool, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return contract.Write(ctx, w.c, w.wallet, "setOperator", []any{spender, approved}, opts...)
 }
 
-func (w *ERC6909Writer) writeAmount(ctx context.Context, method string, id, amount *big.Int, args []any, opts []evmkit.TxOption) *evmkit.Pending {
+func (w *ERC6909Writer) writeAmount(ctx context.Context, method string, id, amount *big.Int, args []any, opts []evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(id); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	if err := checkAmount(amount); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	return contract.Write(ctx, w.c, w.wallet, method, args, opts...)

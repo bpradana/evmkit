@@ -27,7 +27,7 @@ func TestNativeGeneratorOverloadsEventsAndTypedErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, fragment := range []string{"type ReaderAPI interface", "type WriterAPI interface", "TransferWithAddressAndBytes", "BalancesResult", "MovedEvents", "RegisterError[ErrDenied]", "func Deploy("} {
+	for _, fragment := range []string{"type Binding struct", "WatchMoved", "TransferWithAddressAndBytes", "BalancesResult", "MovedEvents", "RegisterError[ErrDenied]", "func Deploy("} {
 		if !strings.Contains(got, fragment) {
 			t.Errorf("missing generated fragment %q", fragment)
 		}
@@ -50,7 +50,7 @@ func TestNativeGeneratorSelectsImportsForRenderedTypes(t *testing.T) {
 		{
 			name: "empty",
 			abi:  `[]`,
-			want: "type ReaderAPI interface",
+			want: "type Binding struct",
 		},
 		{
 			name:    "payable",
@@ -138,9 +138,9 @@ func TestNativeGeneratorPreservesABIInputNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	signature := "RecordNotificationFailure(ctx context.Context, deliveryId [32]uint8, evidenceHash [32]uint8, occurredAt uint64, terminal bool, opts ...evmkit.TxOption)"
-	if strings.Count(got, signature) != 2 {
-		t.Fatalf("expected ABI names in the interface and implementation:\n%s", got)
+	signature := "RecordNotificationFailure(ctx context.Context, wallet *evmkit.Wallet, deliveryId [32]uint8, evidenceHash [32]uint8, occurredAt uint64, terminal bool, opts ...evmkit.TxOption)"
+	if strings.Count(got, signature) != 1 {
+		t.Fatalf("expected ABI names in the generated binding:\n%s", got)
 	}
 
 	if !strings.Contains(got, `"recordNotificationFailure", []any{deliveryId, evidenceHash, occurredAt, terminal}, opts...`) {
@@ -191,7 +191,7 @@ func TestNativeGeneratorResolvesInputNameConflicts(t *testing.T) {
 	for _, want := range []string{
 		"Deploy(ctx context.Context, wallet *evmkit.Wallet, wallet2 common.Address, pending2 bool, opts ...evmkit.TxOption)",
 		"Read(ctx context.Context, context bool, at2 uint64, block2 uint64, uint82 uint64, at ...evmkit.BlockRef)",
-		"Pay(ctx context.Context, arg02 uint64, arg0 uint64, value2 uint64, opts2 uint64, arg4 uint64, same uint64, same3 uint64, same2 uint64, arg8 uint64, arg9 uint64, value *big.Int, opts ...evmkit.TxOption)",
+		"Pay(ctx context.Context, wallet *evmkit.Wallet, arg02 uint64, arg0 uint64, value2 uint64, opts2 uint64, arg4 uint64, same uint64, same3 uint64, same2 uint64, arg8 uint64, arg9 uint64, value *big.Int, opts ...evmkit.TxOption)",
 		"[]any{arg02, arg0, value2, opts2, arg4, same, same3, same2, arg8, arg9}",
 	} {
 		if !strings.Contains(got, want) {

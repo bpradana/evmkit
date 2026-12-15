@@ -25,8 +25,8 @@ type ERC1155Reader struct {
 	c *contract.Contract
 }
 
-// ERC1155 binds an ERC-1155 contract.
-func ERC1155(c *evmkit.Client, a common.Address) *ERC1155Reader {
+// NewERC1155 binds an ERC-1155 contract.
+func NewERC1155(c *evmkit.Client, a common.Address) *ERC1155Reader {
 	return &ERC1155Reader{
 		contract.MustFromABI(c, a, erc1155ABI),
 	}
@@ -113,10 +113,10 @@ func (r *ERC1155Reader) WithWallet(w *evmkit.Wallet) *ERC1155Writer {
 }
 
 // SafeTransferFrom transfers one token ID.
-func (w *ERC1155Writer) SafeTransferFrom(ctx context.Context, from, to common.Address, id, amount *big.Int, data []byte, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC1155Writer) SafeTransferFrom(ctx context.Context, from, to common.Address, id, amount *big.Int, data []byte, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	for _, n := range []*big.Int{id, amount} {
 		if err := checkAmount(n); err != nil {
-			return evmkit.Failed(err)
+			return nil, err
 		}
 	}
 
@@ -124,18 +124,18 @@ func (w *ERC1155Writer) SafeTransferFrom(ctx context.Context, from, to common.Ad
 }
 
 // SafeBatchTransferFrom transfers corresponding token IDs and amounts.
-func (w *ERC1155Writer) SafeBatchTransferFrom(ctx context.Context, from, to common.Address, ids, amounts []*big.Int, data []byte, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC1155Writer) SafeBatchTransferFrom(ctx context.Context, from, to common.Address, ids, amounts []*big.Int, data []byte, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if len(ids) != len(amounts) {
-		return evmkit.Failed(errors.New("tokens: IDs and amounts must have the same length"))
+		return nil, errors.New("tokens: IDs and amounts must have the same length")
 	}
 
 	for i, id := range ids {
 		if err := checkAmount(id); err != nil {
-			return evmkit.Failed(err)
+			return nil, err
 		}
 
 		if err := checkAmount(amounts[i]); err != nil {
-			return evmkit.Failed(err)
+			return nil, err
 		}
 	}
 
@@ -143,6 +143,6 @@ func (w *ERC1155Writer) SafeBatchTransferFrom(ctx context.Context, from, to comm
 }
 
 // SetApprovalForAll sets the operator approval flag.
-func (w *ERC1155Writer) SetApprovalForAll(ctx context.Context, operator common.Address, approved bool, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC1155Writer) SetApprovalForAll(ctx context.Context, operator common.Address, approved bool, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return contract.Write(ctx, w.c, w.wallet, "setApprovalForAll", []any{operator, approved}, opts...)
 }

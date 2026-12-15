@@ -26,6 +26,14 @@ func (t *chainTransport) RoundTrip(ctx context.Context, _ string, body []byte) (
 	return exchange(body, func(req request) (response, bool) {
 		fault, active := t.ch.fault(req.Method)
 		if active && !fault.after {
+			if fault.rejection != nil {
+				return response{
+					Version: "2.0",
+					ID:      req.ID,
+					Error:   fault.rejection,
+				}, true
+			}
+
 			return response{}, false
 		}
 

@@ -33,7 +33,7 @@ func TestSignPermitRecoversOwner(t *testing.T) {
 		_ = c.Close()
 	})
 
-	writer := ERC20(c, token).WithWallet(c.WithSigner(owner))
+	writer := NewERC20(c, token).WithWallet(c.WithSigner(owner))
 	amount, deadline := big.NewInt(17), big.NewInt(1_700_000_000)
 
 	sig, err := writer.SignPermit(t.Context(), spender, amount, deadline)
@@ -88,7 +88,7 @@ func ExampleERC20Writer_SignPermit() {
 		panic(err)
 	}
 
-	writer := ERC20(client, common.HexToAddress("0x1234")).WithWallet(client.WithSigner(owner))
+	writer := NewERC20(client, common.HexToAddress("0x1234")).WithWallet(client.WithSigner(owner))
 	deadline := big.NewInt(4_000_000_000)
 	spender := common.HexToAddress("0x5678")
 

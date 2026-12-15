@@ -42,9 +42,9 @@ func TestTypedSetCodeTransaction(t *testing.T) {
 		AuthList:  []types.SetCodeAuthorization{auth},
 	})
 
-	pending := relayer.SendTyped(t.Context(), tx, evmkit.Key("relay-delegation"))
-	if err := pending.Err(); err != nil {
-		t.Fatal(err)
+	pending, pendingErr := relayer.SendTyped(t.Context(), tx, evmkit.Key("relay-delegation"))
+	if pendingErr != nil {
+		t.Fatal(pendingErr)
 	}
 
 	chain.Mine(1)
@@ -54,7 +54,10 @@ func TestTypedSetCodeTransaction(t *testing.T) {
 		t.Fatalf("set-code receipt = %+v, %v", receipt, err)
 	}
 
-	again := relayer.SendTyped(t.Context(), tx, evmkit.Key("relay-delegation"))
+	again, againErr := relayer.SendTyped(t.Context(), tx, evmkit.Key("relay-delegation"))
+	if againErr != nil {
+		t.Fatal(againErr)
+	}
 
 	originalHash, _ := pending.Hash()
 	if hash, err := again.Hash(); err != nil || hash != originalHash {
@@ -73,7 +76,7 @@ func TestTypedSetCodeTransaction(t *testing.T) {
 		To:         common.HexToAddress("0x0123"),
 		BlobFeeCap: uint256.NewInt(1),
 	})
-	if err := relayer.SendTyped(t.Context(), blob).Err(); err == nil || errors.Is(err, evmkit.ErrWrongChain) {
+	if _, err := relayer.SendTyped(t.Context(), blob); err == nil || errors.Is(err, evmkit.ErrWrongChain) {
 		t.Fatalf("missing sidecar error = %v", err)
 	}
 }
@@ -97,12 +100,12 @@ func TestTypedBlobTransaction(t *testing.T) {
 
 	sidecar := types.NewBlobTxSidecar(types.BlobSidecarVersion1, []kzg4844.Blob{blob}, []kzg4844.Commitment{commitment}, proofs)
 
-	pending := wallet.Send(t.Context(), evmkit.Tx{
+	pending, pendingErr := wallet.Send(t.Context(), evmkit.Tx{
 		To:          chain.Account("bob").Address(),
 		BlobSidecar: sidecar,
 	}, evmkit.Key("publish-blob"))
-	if err := pending.Err(); err != nil {
-		t.Fatal(err)
+	if pendingErr != nil {
+		t.Fatal(pendingErr)
 	}
 
 	spedUp, err := pending.SpeedUp(t.Context())
@@ -189,15 +192,15 @@ func TestSendAllocatesSetCodeNonceAndChecksAuthorization(t *testing.T) {
 		To:                wallet.Address(),
 		AuthorizationList: []types.SetCodeAuthorization{stale},
 	}
-	if err := wallet.Send(t.Context(), tx).Err(); !errors.Is(err, evmkit.ErrNonceMismatch) {
+	if _, err := wallet.Send(t.Context(), tx); !errors.Is(err, evmkit.ErrNonceMismatch) {
 		t.Fatalf("stale authorization returned %v", err)
 	}
 
 	tx.AuthorizationList[0] = auth
 
-	pending := wallet.Send(t.Context(), tx, evmkit.Key("delegate"))
-	if err := pending.Err(); err != nil {
-		t.Fatal(err)
+	pending, pendingErr := wallet.Send(t.Context(), tx, evmkit.Key("delegate"))
+	if pendingErr != nil {
+		t.Fatal(pendingErr)
 	}
 
 	chain.Mine(1)
@@ -212,11 +215,11 @@ func TestSendAllocatesSetCodeNonceAndChecksAuthorization(t *testing.T) {
 		t.Fatalf("delegation = %x, %v", code, err)
 	}
 
-	next := wallet.Send(t.Context(), evmkit.Tx{
+	next, nextErr := wallet.Send(t.Context(), evmkit.Tx{
 		To: delegate,
 	})
-	if err := next.Err(); err != nil || next.Nonce() != 2 {
-		t.Fatalf("follow-up nonce = %d, %v", next.Nonce(), err)
+	if nextErr != nil || next.Nonce() != 2 {
+		t.Fatalf("follow-up nonce = %d, %v", next.Nonce(), nextErr)
 	}
 }
 
@@ -270,11 +273,11 @@ func TestSetCodeSpeedUpAndDynamicFeeCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	pending := wallet.Send(ctx, evmkit.Tx{
+	pending, pendingErr := wallet.Send(ctx, evmkit.Tx{
 		To: wallet.Address(),
 	}, evmkit.Delegate(delegate), evmkit.Key("delegate-then-cancel"))
-	if err := pending.Err(); err != nil {
-		t.Fatal(err)
+	if pendingErr != nil {
+		t.Fatal(pendingErr)
 	}
 
 	faster, err := pending.SpeedUp(ctx)
@@ -330,11 +333,11 @@ func TestWalletAutomaticallyBumpsUnderpricedSetCode(t *testing.T) {
 	wallet := c.WithSigner(chain.Account("alice"))
 	delegate := chain.Account("bob").Address()
 
-	pending := wallet.Send(t.Context(), evmkit.Tx{
+	pending, pendingErr := wallet.Send(t.Context(), evmkit.Tx{
 		To: wallet.Address(),
 	}, evmkit.Delegate(delegate), evmkit.Key("automatic-bump"))
-	if err := pending.Err(); err != nil || broadcasts != 2 {
-		t.Fatalf("submission after %d broadcasts = %v", broadcasts, err)
+	if pendingErr != nil || broadcasts != 2 {
+		t.Fatalf("submission after %d broadcasts = %v", broadcasts, pendingErr)
 	}
 
 	chain.Mine(1)

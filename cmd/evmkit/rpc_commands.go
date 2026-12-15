@@ -207,14 +207,14 @@ func commandSend(cmd *cobra.Command, recipient, endpoint, chainName, value, inpu
 		return err
 	}
 
-	pending := client.WithSigner(signer).Send(ctx, evmkit.Tx{
+	pending, err := client.WithSigner(signer).Send(ctx, evmkit.Tx{
 		To:    address,
 		Value: amount,
 		Data:  data,
 	})
 
-	hash, err := pending.Hash()
-	if hash != (common.Hash{}) {
+	if pending != nil {
+		hash, _ := pending.Hash()
 		if _, writeErr := fmt.Fprintln(cmd.OutOrStdout(), hash.Hex()); writeErr != nil {
 			return errors.Join(err, writeErr)
 		}

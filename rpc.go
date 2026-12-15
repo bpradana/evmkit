@@ -156,6 +156,29 @@ type endpoint struct {
 	handler  Handler
 }
 
+// ProviderStatus describes one configured RPC endpoint. LastLatency is the
+// duration of its most recent successful attempt.
+type ProviderStatus struct {
+	Endpoint    string
+	Verified    bool
+	LastLatency time.Duration
+}
+
+// Providers returns a snapshot of endpoint verification and successful RPC
+// latency. Credentials and URL paths are redacted.
+func (c *Client) Providers() []ProviderStatus {
+	providers := make([]ProviderStatus, 0, len(c.endpoints))
+	for _, endpoint := range c.endpoints {
+		providers = append(providers, ProviderStatus{
+			Endpoint:    redactURL(endpoint.url),
+			Verified:    endpoint.verified.Load(),
+			LastLatency: time.Duration(endpoint.latency.Load()),
+		})
+	}
+
+	return providers
+}
+
 type rpcClient struct {
 	c *Client
 }
@@ -458,6 +481,20 @@ func (c *Client) attempt(ctx context.Context, ep *endpoint, req *Request) (*Resp
 		}
 	}
 
+	select {
+	case c.rpcSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, errors.Join(ErrUnavailable, ctx.Err())
+	}
+
+	defer func() {
+		<-c.rpcSlots
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(ErrUnavailable, err)
+	}
+
 	resp, err := ep.handler(ctx, &call)
 	if err == nil && resp != nil {
 		err = resp.Err
@@ -505,26 +542,31 @@ func (ep *endpoint) limit(ctx context.Context, rate float64) error {
 }
 
 func (c *Client) verifyEndpoint(ctx context.Context, ep *endpoint, expected uint64) error {
+	_, err := c.endpointChainID(ctx, ep, expected)
+	return err
+}
+
+func (c *Client) endpointChainID(ctx context.Context, ep *endpoint, expected uint64) (uint64, error) {
 	resp, err := c.attempt(ctx, ep, &Request{
 		Method: "eth_chainId",
 		Header: make(http.Header),
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	var id hexutil.Uint64
 	if err = json.Unmarshal(resp.Result, &id); err != nil || id == 0 {
-		return fmt.Errorf("evmkit: invalid chain ID from %s", redactURL(ep.url))
+		return 0, fmt.Errorf("evmkit: invalid chain ID from %s", redactURL(ep.url))
 	}
 
 	if expected != 0 && uint64(id) != expected {
-		return fmt.Errorf("evmkit: %s: %w: endpoint is %d, expected %d", redactURL(ep.url), ErrWrongChain, id, expected)
+		return 0, fmt.Errorf("evmkit: %s: %w: endpoint is %d, expected %d", redactURL(ep.url), ErrWrongChain, id, expected)
 	}
 
 	ep.verified.Store(true)
 
-	return nil
+	return uint64(id), nil
 }
 
 func (c *Client) exchange(ctx context.Context, req *Request) (*Response, error) {

@@ -49,7 +49,7 @@ func run(ctx context.Context, out io.Writer, args []string, opts ...evmkit.Optio
 		_ = client.Close()
 	}()
 
-	token := tokens.ERC20(client, tokenAddress)
+	token := tokens.NewERC20(client, tokenAddress)
 
 	balance, err := token.BalanceOf(ctx, owner)
 	if err != nil {

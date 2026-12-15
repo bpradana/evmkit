@@ -32,7 +32,7 @@ func TestPermit2SignsAllowanceWithOnChainNonce(t *testing.T) {
 		_ = c.Close()
 	})
 
-	writer := Permit2(c.WithSigner(owner), common.HexToAddress("0x200"))
+	writer := NewPermit2(c.WithSigner(owner), common.HexToAddress("0x200"))
 	amount, deadline := big.NewInt(17), big.NewInt(1_700_000_000)
 	expiration := uint64(1_600_000_000)
 
@@ -56,8 +56,8 @@ func TestPermit2SignsAllowanceWithOnChainNonce(t *testing.T) {
 		_ = readOnly.Close()
 	})
 
-	relay := Permit2(readOnly.WithSigner(nil), common.HexToAddress("0x200"))
-	if err = relay.Permit(t.Context(), owner.Address(), permit, sig).Err(); !errors.Is(err, evmkit.ErrReadOnly) {
+	relay := NewPermit2(readOnly.WithSigner(nil), common.HexToAddress("0x200"))
+	if _, err = relay.Permit(t.Context(), owner.Address(), permit, sig); !errors.Is(err, evmkit.ErrReadOnly) {
 		t.Fatalf("expected encoded permit to reach read-only wallet, got %v", err)
 	}
 

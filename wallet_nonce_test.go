@@ -38,7 +38,7 @@ func TestRepairFillsGapAndResendsPreparedBytes(t *testing.T) {
 	})
 
 	w := client.WithSigner(alice)
-	if err = w.Repair(ctx); err != nil {
+	if err = w.Repair(ctx, evmkit.FillNonceGaps()); err != nil {
 		t.Fatal(err)
 	}
 

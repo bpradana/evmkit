@@ -35,10 +35,20 @@ func Parse(amount string, decimals uint8) (*big.Int, error) {
 	return n, nil
 }
 
+// ParseEther parses a decimal ETH amount into wei without rounding.
+func ParseEther(amount string) (*big.Int, error) {
+	return Parse(amount, 18)
+}
+
+// ParseGwei parses a decimal gwei amount into wei without rounding.
+func ParseGwei(amount string) (*big.Int, error) {
+	return Parse(amount, 9)
+}
+
 // Ether parses a fixed decimal ETH amount and panics on invalid input.
-// Use Parse with 18 decimals for values supplied at runtime.
+// Use ParseEther for values supplied at runtime.
 func Ether(amount string) *big.Int {
-	n, err := Parse(amount, 18)
+	n, err := ParseEther(amount)
 	if err != nil {
 		panic(err)
 	}

@@ -1,4 +1,6 @@
-# Send journals
+# Legacy send journals
+
+New applications should use [atomic transaction storage](storage.md). This guide describes compatibility configuration for existing journals.
 
 A journal stores signed transaction bytes before broadcast. It lets the wallet recover the same hash and nonce when an RPC reply goes missing. A durable journal extends that recovery across process restarts. Use a stable application payment ID as the idempotency key.
 
@@ -8,9 +10,9 @@ A journal stores signed transaction bytes before broadcast. It lets the wallet r
 | --- | --- | --- |
 | Memory | The default | Entries last for the lifetime of one process |
 | SQL | `sqljournal.New(db, dialect, chainID)`, then `Migrate(ctx)` | PostgreSQL, SQLite, or MySQL through an application-provided driver |
-| Redis | `redisjournal.New(client, prefix, chainID)` | Redis 7.2 or newer with AOF enabled and local fsync confirmation |
+| Redis | `redisjournal.New(client, prefix, chainID)` | Redis 7.2 or newer with AOF enabled and local fsync confirmation, no eviction, and a recovery plan for failover |
 
-Use a dedicated chain scope per journal. The Redis prefix also provides application isolation. The default nonce allocator is local to one client. When more than one client or process sends for the same account, share a `NonceManager` and durable journal and coordinate recovery across workers.
+Use a dedicated chain scope per journal. The Redis prefix also provides application isolation. Legacy allocation is local to the client unless a separate `NonceManager` is configured. Use one active sender per account for legacy deployment. For replicas sharing a signer, use the atomic PostgreSQL store.
 
 Treat the journal as sensitive operational data. A party with the signed bytes can broadcast a valid signed transaction. Restrict access to the store and its backups. Transaction hashes and entry states are usually sufficient for logs.
 
@@ -77,7 +79,7 @@ defer func() {
 return nil
 ```
 
-Pass a constructed store with `WithJournal`. The `evmkit journal` CLI separately accepts a Redis URL through `--store` or `EVM_JOURNAL`. [CLI reference](cli.md#inspect-or-repair-a-redis-journal)
+Pass a constructed store with `WithJournal`. The `evmkit journal` CLI separately accepts a Redis URL through `--store` or `EVM_JOURNAL`. [CLI reference](cli.md#inspect-or-repair-a-transaction-store)
 
 ## Retain payment history
 
@@ -87,6 +89,6 @@ The stores keep finalized and superseded records available to resolve replacemen
 
 Reopen the same chain and journal with the same signing account. Use `wallet.Pending(ctx, paymentID)` to look up the stored payment and wait on its existing transaction. If a lookup is absent, reconcile it with the business record before deciding whether to submit.
 
-`Wallet.Repair` compares the journal with the account’s pending nonce. It can rebroadcast stored attempts and fill discovered nonce gaps with signed zero-value self-transfers. Run it with the intended chain, signer, and journal after reviewing those entries. [Recovery and replacements](transactions.md)
+`Wallet.Repair` compares the journal with the account’s pending nonce. It rebroadcasts stored attempts. Pass `evmkit.FillNonceGaps()` to explicitly authorize signed zero-value self-transfers. Run it with the intended chain, signer, and journal after reviewing those entries. [Recovery and replacements](transactions.md)
 
 **Next** · [Operations](operations.md)

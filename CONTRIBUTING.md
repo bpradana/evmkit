@@ -1,6 +1,6 @@
 # Contributing
 
-Use Go 1.25 or newer. Run contributor commands from your evmkit checkout. Run `gofmt` on changed files and `make check` before opening a pull request. Use `make test`, `make lint`, `make vet`, or `make gen-check` to run one check across the workspace. CI uses golangci-lint v2.16.0 with `wsl_v5` enabled. The suite runs without an external RPC, wallet, or Docker. Put each struct field on its own line and expand non-empty code blocks, including deferred closures. CI checks this style with `evmkit-vet -multiline`.
+Use Go 1.26 or newer. Run contributor commands from your evmkit checkout. Run `gofmt` on changed files and `make check` before opening a pull request. Use `make test`, `make lint`, `make vet`, or `make gen-check` to run one check across the workspace. CI uses golangci-lint v2.16.0 with `wsl_v5` enabled. The suite runs without an external RPC, wallet, or Docker. Put each struct field on its own line and expand non-empty code blocks, including deferred closures. CI checks this style with `evmkit-vet -multiline`.
 
 For each `name.go`, add its tests in `name_test.go` in the same directory. Cover successful calls, invalid inputs, boundary values, and failure recovery where those paths apply. Keep unit tests deterministic and use `evmtest` or `httptest` for provider behavior. The SQLite integration test runs when CGO is enabled. Set `EVM_TEST_REDIS` to a Redis 7.2 or newer endpoint with AOF enabled to run the Redis integration tests.
 

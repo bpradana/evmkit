@@ -14,7 +14,10 @@ func Preview(ctx context.Context, wallet *evmkit.Wallet, tx evmkit.Tx) (*evmkit.
 		return nil, errors.New("preview requires evmkit.WithDryRun")
 	}
 
-	pending := wallet.Send(ctx, tx)
+	pending, err := wallet.Send(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 
 	return pending.Wait(ctx)
 }

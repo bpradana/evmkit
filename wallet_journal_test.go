@@ -37,18 +37,26 @@ func TestFailedJournalWritePreventsBroadcast(t *testing.T) {
 		To:    bob.Address(),
 		Value: units.Ether("3"),
 	}
-	p := w.Send(t.Context(), payment, evmkit.Key("durable"))
+	p, pErr := w.Send(t.Context(), payment, evmkit.Key("durable"))
 
-	hash, err := p.Hash()
-	if !errors.Is(err, evmkit.ErrJournal) || hash == (common.Hash{}) {
-		t.Fatalf("pre-broadcast failure = %s, %v", hash, err)
+	if p == nil {
+		t.Fatal(pErr)
+	}
+
+	hash, _ := p.Hash()
+	if !errors.Is(pErr, evmkit.ErrJournal) || hash == (common.Hash{}) {
+		t.Fatalf("pre-broadcast failure = %s, %v", hash, pErr)
 	}
 
 	if n, err := chain.Client().Nonce(t.Context(), alice.Address()); n != 0 || err != nil {
 		t.Fatalf("node pending nonce = %d, %v", n, err)
 	}
 
-	p = w.Send(t.Context(), payment, evmkit.Key("durable"))
+	p, err := w.Send(t.Context(), payment, evmkit.Key("durable"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	if got, err := p.Hash(); got != hash || err != nil {
 		t.Fatalf("retry = %s, %v", got, err)
 	}
@@ -85,7 +93,7 @@ func TestSendRawRejectsWrongChainAndCanLoadPrepared(t *testing.T) {
 	}
 
 	wrong := chain.Client().WithSigner(b)
-	if err := wrong.SendRaw(t.Context(), signed).Err(); err == nil {
+	if _, err := wrong.SendRaw(t.Context(), signed); err == nil {
 		t.Fatal("accepted signed bytes from the wrong sender")
 	}
 
@@ -120,13 +128,13 @@ func TestBroadcastAllSendsIdenticalSignedBytes(t *testing.T) {
 	})
 
 	a, b := chain.Account("alice"), chain.Account("bob")
-	p := client.WithSigner(a).Send(t.Context(), evmkit.Tx{
+
+	_, pErr := client.WithSigner(a).Send(t.Context(), evmkit.Tx{
 		To:    b.Address(),
 		Value: units.Ether("1"),
 	}, evmkit.BroadcastAll())
-
-	if err := p.Err(); err != nil {
-		t.Fatal(err)
+	if pErr != nil {
+		t.Fatal(pErr)
 	}
 
 	if len(sent) != 2 || sent[0] != sent[1] {

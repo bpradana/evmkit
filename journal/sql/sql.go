@@ -2,6 +2,7 @@
 package sqljournal
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -80,6 +81,19 @@ func (s *SQLStore) Migrate(ctx context.Context) error {
 	}
 
 	if s.dialect != MySQL {
+		if _, err = s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS evmkit_senders (
+			chain_id VARCHAR(20) NOT NULL,
+			sender VARCHAR(42) NOT NULL,
+			PRIMARY KEY(chain_id,sender)
+		)`); err != nil {
+			return err
+		}
+
+		if _, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS evmkit_entries_high_water
+			ON evmkit_entries (chain_id,sender,LENGTH(nonce_value),nonce_value)`); err != nil {
+			return err
+		}
+
 		_, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS evmkit_entries_nonce
 			ON evmkit_entries (chain_id,sender,nonce_value)`)
 
@@ -163,22 +177,32 @@ func (s *SQLStore) PutInTx(ctx context.Context, tx *sql.Tx, e evmkit.Entry) erro
 		return evmkit.ErrKeyReused
 	}
 
-	if stored.Key != "" && e.Key != "" && stored.Key != e.Key {
+	if !bytes.Equal(stored.Signed, e.Signed) || stored.Nonce != e.Nonce || stored.Replaces != e.Replaces || stored.Cancellation != e.Cancellation {
+		return errors.Join(evmkit.ErrJournal, errors.New("transaction attempt identity changed"))
+	}
+
+	if stored.Key != "" && e.Key != "" && (stored.Key != e.Key || stored.Payload != e.Payload) {
 		return evmkit.ErrKeyReused
 	}
 
-	if stored.State == evmkit.EntryFinal || stored.State == evmkit.EntrySuperseded {
+	if stored.State == evmkit.EntryFinal || stored.State == evmkit.EntrySuperseded ||
+		stored.State == evmkit.EntryBroadcast && (e.State == evmkit.EntryPrepared || e.State == evmkit.EntryBroadcastUnknown) ||
+		stored.State == evmkit.EntryBroadcastUnknown && e.State == evmkit.EntryPrepared {
 		return nil
 	}
 
 	if e.Key == "" && stored.Key != "" {
 		e.Key, e.Payload = stored.Key, stored.Payload
-		key = keyHash(e.Key)
-
-		raw, err = json.Marshal(e)
-		if err != nil {
-			return err
+		if e.Replaces == (common.Hash{}) {
+			key = keyHash(e.Key)
 		}
+	}
+
+	e.CreatedAt = stored.CreatedAt
+
+	raw, err = json.Marshal(e)
+	if err != nil {
+		return err
 	}
 
 	_, err = tx.ExecContext(ctx, s.query(`UPDATE evmkit_entries SET entry_state=?,entry_json=?,payment_key=? WHERE chain_id=? AND sender=? AND tx_hash=?`), e.State, string(raw), key, chain, from, hash)

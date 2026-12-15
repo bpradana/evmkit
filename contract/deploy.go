@@ -31,7 +31,5 @@ func Deploy(ctx context.Context, w *evmkit.Wallet, source, bytecode string, args
 		return nil, err
 	}
 
-	pending := w.DeployCode(ctx, append(raw, arguments...), opts...)
-
-	return pending, pending.Err()
+	return w.DeployCode(ctx, append(raw, arguments...), opts...)
 }

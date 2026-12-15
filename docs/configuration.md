@@ -16,7 +16,7 @@ Use `Dial` when you already have an RPC URL, `New` to compose functional options
 | Max fee per gas in wei | `EVM_GAS_MAX_FEE` | Unset |
 | Replacement increase and limit | `EVM_GAS_FEE_BUMP`, `EVM_GAS_MAX_BUMPS` | Automatic fee bumping disabled |
 | Preflight simulation | `EVM_SIMULATE` | Enabled |
-| Journal | `EVM_JOURNAL` | `memory`. Configure a durable store with `WithJournal`. |
+| Journal | `EVM_JOURNAL` | `memory`. Configure an atomic durable store with `WithStore`. |
 | Mode | `EVM_MODE` | `live` |
 | Revert call trace | `EVM_REVERT_TRACE` | Disabled |
 | Automatic RPC batching | `EVM_AUTO_BATCH` | Disabled |

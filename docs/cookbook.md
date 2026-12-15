@@ -18,7 +18,10 @@ if err != nil {
 	return err
 }
 
-pending := token.WithWallet(wallet).TransferAmount(ctx, recipient, amount, evmkit.Key(paymentID))
+pending, err := token.WithWallet(wallet).TransferAmount(ctx, recipient, amount, evmkit.Key(paymentID))
+if err != nil {
+	return err
+}
 
 receipt, err := pending.Wait(ctx, evmkit.Confirmations(2))
 if err != nil {
@@ -254,7 +257,10 @@ Use the deployment receipt for the address. Check that the selected chain expose
 
 <!-- go:check (ctx context.Context, wallet *evmkit.Wallet, initCode []byte, operationID string) error -->
 ```go
-pending := wallet.DeployCode(ctx, initCode, evmkit.Key(operationID))
+pending, err := wallet.DeployCode(ctx, initCode, evmkit.Key(operationID))
+if err != nil {
+	return err
+}
 
 receipt, err := pending.Wait(ctx, evmkit.UntilFinalized())
 if err != nil {
@@ -326,9 +332,12 @@ The wallet signs the authorization with the allocated transaction nonce plus one
 
 <!-- go:check (ctx context.Context, wallet *evmkit.Wallet, delegate common.Address, operationID string) error -->
 ```go
-pending := wallet.Send(ctx, evmkit.Tx{
+pending, err := wallet.Send(ctx, evmkit.Tx{
 	To: wallet.Address(),
 }, evmkit.Delegate(delegate), evmkit.Key(operationID))
+if err != nil {
+	return err
+}
 
 receipt, err := pending.Wait(ctx)
 if err != nil {
@@ -405,7 +414,7 @@ Use the selected token’s own decimal precision when showing a raw balance.
 
 <!-- go:check (ctx context.Context, client *evmkit.Client, tokenAddress, owner common.Address) error -->
 ```go
-token := tokens.ERC20(client, tokenAddress)
+token := tokens.NewERC20(client, tokenAddress)
 
 raw, err := token.BalanceOf(ctx, owner)
 if err != nil {
@@ -440,13 +449,19 @@ if current.Cmp(amount) >= 0 {
 }
 
 if current.Sign() != 0 {
-	reset := writer.Approve(ctx, spender, new(big.Int), evmkit.Key(approvalID+"/reset"))
+	reset, err := writer.Approve(ctx, spender, new(big.Int), evmkit.Key(approvalID+"/reset"))
+	if err != nil {
+		return err
+	}
 	if _, err := reset.Wait(ctx, evmkit.UntilFinalized()); err != nil {
 		return err
 	}
 }
 
-approval := writer.EnsureAllowance(ctx, spender, amount, evmkit.Key(approvalID+"/set"))
+approval, err := writer.EnsureAllowance(ctx, spender, amount, evmkit.Key(approvalID+"/set"))
+if err != nil {
+	return err
+}
 _, err = approval.Wait(ctx, evmkit.UntilFinalized())
 
 return err
@@ -458,26 +473,33 @@ Read the underlying asset and wait for approval before submitting the deposit.
 
 <!-- go:check (ctx context.Context, client *evmkit.Client, wallet *evmkit.Wallet, vaultAddress, receiver common.Address, depositID string) error -->
 ```go
-vault := tokens.ERC4626(client, vaultAddress)
+vault := tokens.NewERC4626(client, vaultAddress)
 
 assetAddress, err := vault.Asset(ctx)
 if err != nil {
 	return err
 }
 
-asset := tokens.ERC20(client, assetAddress)
+asset := tokens.NewERC20(client, assetAddress)
 
 amount, err := asset.Parse(ctx, "10")
 if err != nil {
 	return err
 }
 
-approval := asset.WithWallet(wallet).EnsureAllowance(ctx, vaultAddress, amount)
+approval, err := asset.WithWallet(wallet).EnsureAllowance(ctx, vaultAddress, amount)
+if err != nil {
+	return err
+}
 if _, err := approval.Wait(ctx); err != nil {
 	return err
 }
 
-_, err = vault.WithWallet(wallet).Deposit(ctx, amount, receiver, evmkit.Key(depositID)).Wait(ctx)
+pending, err := vault.WithWallet(wallet).Deposit(ctx, amount, receiver, evmkit.Key(depositID))
+if err != nil {
+	return err
+}
+_, err = pending.Wait(ctx)
 return err
 ```
 
@@ -487,9 +509,12 @@ Use the deployed wrapped-native contract for the chain.
 
 <!-- go:check (ctx context.Context, client *evmkit.Client, wallet *evmkit.Wallet, wrappedAddress common.Address, wrapID string) error -->
 ```go
-wrapped := tokens.WrappedNative(client, wrappedAddress).WithWallet(wallet)
+wrapped := tokens.NewWrappedNative(client, wrappedAddress).WithWallet(wallet)
 
-pending := wrapped.Deposit(ctx, units.Ether("0.1"), evmkit.Key(wrapID))
+pending, err := wrapped.Deposit(ctx, units.Ether("0.1"), evmkit.Key(wrapID))
+if err != nil {
+	return err
+}
 if _, err := pending.Wait(ctx); err != nil {
 	return err
 }
@@ -503,7 +528,7 @@ An ERC-6909 balance belongs to an owner and a token ID.
 
 <!-- go:check (ctx context.Context, client *evmkit.Client, wallet *evmkit.Wallet, tokenAddress, owner, recipient common.Address) error -->
 ```go
-token := tokens.ERC6909(client, tokenAddress)
+token := tokens.NewERC6909(client, tokenAddress)
 id := big.NewInt(7)
 
 balance, err := token.BalanceOf(ctx, owner, id)
@@ -513,7 +538,11 @@ if err != nil {
 
 fmt.Println(balance)
 
-_, err = token.WithWallet(wallet).Transfer(ctx, recipient, id, big.NewInt(2)).Wait(ctx)
+pending, err := token.WithWallet(wallet).Transfer(ctx, recipient, id, big.NewInt(2))
+if err != nil {
+	return err
+}
+_, err = pending.Wait(ctx)
 return err
 ```
 
@@ -567,12 +596,12 @@ chain := evmtest.New(t)
 wallet := chain.Client().WithSigner(chain.Account("alice"))
 recipient := chain.Account("bob").Address()
 
-pending := wallet.Send(t.Context(), evmkit.Tx{
+pending, err := wallet.Send(t.Context(), evmkit.Tx{
 	To:    recipient,
 	Value: units.Ether("1"),
 }, evmkit.Key("local-payment"))
 
-if err := pending.Err(); err != nil {
+if err != nil {
 	t.Fatal(err)
 }
 

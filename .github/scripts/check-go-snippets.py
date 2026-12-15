@@ -71,7 +71,7 @@ def generate(path, out):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="check-doc-snippets-", dir=ROOT) as tmp:
+    with tempfile.TemporaryDirectory(prefix="_check-doc-snippets-", dir=ROOT) as tmp:
         out = Path(tmp)
         folders = [
             "./" + str(folder.relative_to(ROOT))

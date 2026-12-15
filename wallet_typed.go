@@ -76,17 +76,17 @@ func (w *Wallet) SignPendingSetCodeAuthorization(ctx context.Context, delegate c
 
 // SendTyped sends a prepared EIP-7702 or EIP-4844 transaction through the wallet
 // pipeline. Its nonce must match the wallet's next available nonce.
-func (w *Wallet) SendTyped(ctx context.Context, tx *types.Transaction, opts ...TxOption) *Pending {
+func (w *Wallet) SendTyped(ctx context.Context, tx *types.Transaction, opts ...TxOption) (*Pending, error) {
 	if w.c.cfg.Mode != "live" {
-		return Failed(ErrReadOnly)
+		return nil, ErrReadOnly
 	}
 
 	if tx == nil || tx.Type() != types.SetCodeTxType && tx.Type() != types.BlobTxType {
-		return Failed(ErrInvalidTypedTx)
+		return nil, ErrInvalidTypedTx
 	}
 
 	if tx.ChainId().Cmp(new(big.Int).SetUint64(w.c.ChainID())) != 0 {
-		return Failed(ErrWrongChain)
+		return nil, ErrWrongChain
 	}
 
 	msg := Tx{
@@ -103,23 +103,23 @@ func (w *Wallet) SendTyped(ctx context.Context, tx *types.Transaction, opts ...T
 	}
 	if tx.Type() == types.BlobTxType {
 		if _, err := encodeBlobSidecar(tx); err != nil {
-			return Failed(err)
+			return nil, err
 		}
 	} else if len(msg.AuthorizationList) == 0 {
-		return Failed(ErrMissingAuthorizations)
+		return nil, ErrMissingAuthorizations
 	}
 
 	o := options(opts)
 
 	nonce := tx.Nonce()
 	if o.nonce != nil && *o.nonce != nonce {
-		return Failed(ErrNonceMismatch)
+		return nil, ErrNonceMismatch
 	}
 
 	o.nonce = nil
 	o.matchNonce = &nonce
 
-	return w.submit(ctx, msg, false, true, o)
+	return submission(w.submit(ctx, msg, false, true, o))
 }
 
 func (w *Wallet) validateAuthorizations(auths []types.SetCodeAuthorization, nonce uint64) error {

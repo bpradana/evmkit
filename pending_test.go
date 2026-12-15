@@ -23,10 +23,14 @@ func TestPendingFollowsReplacementAndCancellation(t *testing.T) {
 
 			alice, bob := chain.Account("alice"), chain.Account("bob")
 			wallet := chain.Client().WithSigner(alice)
-			first := wallet.Send(ctx, evmkit.Tx{
+
+			first, firstErr := wallet.Send(ctx, evmkit.Tx{
 				To:    bob.Address(),
 				Value: units.Ether("2"),
 			}, evmkit.Key("payout"))
+			if firstErr != nil {
+				t.Fatal(firstErr)
+			}
 
 			initialHash, err := first.Hash()
 			if err != nil {
@@ -103,11 +107,11 @@ func TestPendingFollowsReplacementAndCancellation(t *testing.T) {
 func TestPendingUnknownAndInvalidOptions(t *testing.T) {
 	chain := evmtest.New(t)
 
-	p := chain.Client().WithSigner(chain.Account("alice")).Send(t.Context(), evmkit.Tx{
+	p, pErr := chain.Client().WithSigner(chain.Account("alice")).Send(t.Context(), evmkit.Tx{
 		To: chain.Account("bob").Address(),
 	})
-	if err := p.Err(); err != nil {
-		t.Fatal(err)
+	if pErr != nil {
+		t.Fatal(pErr)
 	}
 
 	if _, err := p.Wait(t.Context(), evmkit.Confirmations(0)); err == nil {
@@ -136,9 +140,9 @@ func TestPendingReturnsMinedRevertWithReceipt(t *testing.T) {
 
 	bytecode := common.FromHex("0x6005600c60003960056000f360006000fd")
 
-	deployment := wallet.Deploy(t.Context(), bytecode)
-	if err := deployment.Err(); err != nil {
-		t.Fatal(err)
+	deployment, deploymentErr := wallet.Deploy(t.Context(), bytecode)
+	if deploymentErr != nil {
+		t.Fatal(deploymentErr)
 	}
 
 	chain.Mine(1)
@@ -148,13 +152,12 @@ func TestPendingReturnsMinedRevertWithReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := wallet.Send(t.Context(), evmkit.Tx{
+	p, pErr := wallet.Send(t.Context(), evmkit.Tx{
 		To:  deployed.ContractAddress,
 		Gas: 30_000,
 	}, evmkit.NoSimulate(), evmkit.NoEstimate())
-
-	if err = p.Err(); err != nil {
-		t.Fatal(err)
+	if pErr != nil {
+		t.Fatal(pErr)
 	}
 
 	chain.Mine(1)
@@ -172,13 +175,13 @@ func TestFinalizedWaitSettlesPaymentInJournal(t *testing.T) {
 	chain := evmtest.New(t, evmkit.WithJournal(journal))
 	alice, bob := chain.Account("alice"), chain.Account("bob")
 	w := chain.Client().WithSigner(alice)
-	p := w.Send(t.Context(), evmkit.Tx{
+
+	p, pErr := w.Send(t.Context(), evmkit.Tx{
 		To:    bob.Address(),
 		Value: units.Ether("1"),
 	}, evmkit.Key("finalized"))
-
-	if err := p.Err(); err != nil {
-		t.Fatal(err)
+	if pErr != nil {
+		t.Fatal(pErr)
 	}
 
 	chain.Mine(65)
@@ -201,7 +204,7 @@ func TestFinalizedWaitSettlesPaymentInJournal(t *testing.T) {
 }
 
 func TestSpeedUpRefusesAnotherPaymentAtSameNonce(t *testing.T) {
-	chain := evmtest.New(t)
+	chain := evmtest.New(t, evmkit.WithJournal(evmkit.NewMemoryJournal()))
 	w := chain.Client().WithSigner(chain.Account("alice"))
 	bob, carol := chain.Account("bob"), chain.Account("carol")
 
@@ -232,9 +235,9 @@ func TestSpeedUpRefusesAnotherPaymentAtSameNonce(t *testing.T) {
 		t.Fatalf("speed up = %v, %v", next, err)
 	}
 
-	retried := w.Send(t.Context(), payment, evmkit.Key("bob"))
-	if err = retried.Err(); err != nil {
-		t.Fatal(err)
+	retried, retriedErr := w.Send(t.Context(), payment, evmkit.Key("bob"))
+	if retriedErr != nil {
+		t.Fatal(retriedErr)
 	}
 
 	chain.Mine(1)
@@ -344,9 +347,12 @@ func TestWaitFindsRecentExternalWinnerAndStopsForOldWinner(t *testing.T) {
 				_ = external.Close()
 			}()
 
-			winner := external.WithSigner(alice).Send(ctx, evmkit.Tx{
+			winner, winnerErr := external.WithSigner(alice).Send(ctx, evmkit.Tx{
 				To: chain.Account("carol").Address(),
 			})
+			if winnerErr != nil {
+				t.Fatal(winnerErr)
+			}
 
 			hash, err := winner.Hash()
 			if err != nil || winner.Nonce() != original.Nonce() {

@@ -24,9 +24,9 @@ type Permit2Writer struct {
 	wallet   *evmkit.Wallet
 }
 
-// Permit2 binds the chain preset’s AllowanceTransfer contract. Supply an
+// NewPermit2 binds the chain preset’s AllowanceTransfer contract. Supply an
 // explicit address for a custom deployment or a chain without a known preset.
-func Permit2(wallet *evmkit.Wallet, addresses ...common.Address) *Permit2Writer {
+func NewPermit2(wallet *evmkit.Wallet, addresses ...common.Address) *Permit2Writer {
 	address := common.HexToAddress(wallet.Client().Chain().Permit2)
 	if len(addresses) > 0 {
 		address = addresses[0]
@@ -163,19 +163,19 @@ func (w *Permit2Writer) SignPermit(ctx context.Context, token, spender common.Ad
 
 // Permit submits a signed PermitSingle approval. The sender can relay a
 // signature from a different owner.
-func (w *Permit2Writer) Permit(ctx context.Context, owner common.Address, permit Permit2Allowance, signature []byte, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *Permit2Writer) Permit(ctx context.Context, owner common.Address, permit Permit2Allowance, signature []byte, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	if w.contract.Address() == (common.Address{}) {
-		return evmkit.Failed(fmt.Errorf("%w: Permit2 requires a deployment address on this chain", evmkit.ErrInvalidAddress))
+		return nil, fmt.Errorf("%w: Permit2 requires a deployment address on this chain", evmkit.ErrInvalidAddress)
 	}
 
 	for _, n := range []*big.Int{permit.Details.Amount, permit.Details.Expiration, permit.Details.Nonce, permit.SigDeadline} {
 		if err := checkAmount(n); err != nil {
-			return evmkit.Failed(err)
+			return nil, err
 		}
 	}
 
 	if permit.Details.Amount.BitLen() > 160 || permit.Details.Expiration.BitLen() > 48 || permit.Details.Nonce.BitLen() > 48 {
-		return evmkit.Failed(errors.New("tokens: Permit2 fields exceed their ABI widths"))
+		return nil, errors.New("tokens: Permit2 fields exceed their ABI widths")
 	}
 
 	return w.contract.Method("permit", owner, permit, signature).Send(ctx, w.wallet, opts...)

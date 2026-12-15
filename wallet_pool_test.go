@@ -20,13 +20,23 @@ func TestWalletPoolSpreadsNonceSequencesAndRoutesKeysStably(t *testing.T) {
 		Value: units.Ether("1"),
 	}
 
-	first, second := pool.Send(t.Context(), tx), pool.Send(t.Context(), tx)
-	if first.Err() != nil || second.Err() != nil || first.Nonce() != 0 || second.Nonce() != 0 {
+	first, firstErr := pool.Send(t.Context(), tx)
+
+	second, secondErr := pool.Send(t.Context(), tx)
+	if firstErr != nil || secondErr != nil || first.Nonce() != 0 || second.Nonce() != 0 {
 		t.Fatalf("first = %v, second = %v", first, second)
 	}
 
-	original := pool.Send(t.Context(), tx, evmkit.Key("stable-pool-key"))
-	retry := pool.Send(t.Context(), tx, evmkit.Key("stable-pool-key"))
+	original, originalErr := pool.Send(t.Context(), tx, evmkit.Key("stable-pool-key"))
+	if originalErr != nil {
+		t.Fatal(originalErr)
+	}
+
+	retry, retryErr := pool.Send(t.Context(), tx, evmkit.Key("stable-pool-key"))
+	if retryErr != nil {
+		t.Fatal(retryErr)
+	}
+
 	hash, err := original.Hash()
 
 	other, retryErr := retry.Hash()
@@ -34,7 +44,7 @@ func TestWalletPoolSpreadsNonceSequencesAndRoutesKeysStably(t *testing.T) {
 		t.Fatalf("pool key hash = %s, %s, %v, %v", hash, other, err, retryErr)
 	}
 
-	if err := evmkit.NewWalletPool(chain.Client()).Send(t.Context(), tx).Err(); err == nil {
+	if _, err := evmkit.NewWalletPool(chain.Client()).Send(t.Context(), tx); err == nil {
 		t.Fatal("empty pool accepted send")
 	}
 }
@@ -50,7 +60,10 @@ func TestWalletPoolRetriesAfterReorderAndResize(t *testing.T) {
 	}
 	key := evmkit.Key("resized-pool")
 
-	original := evmkit.NewWalletPool(client, alice, bob).Send(t.Context(), tx, key)
+	original, originalErr := evmkit.NewWalletPool(client, alice, bob).Send(t.Context(), tx, key)
+	if originalErr != nil {
+		t.Fatal(originalErr)
+	}
 
 	hash, err := original.Hash()
 	if err != nil {
@@ -62,7 +75,12 @@ func TestWalletPoolRetriesAfterReorderAndResize(t *testing.T) {
 		evmkit.NewWalletPool(client, carol, bob, alice),
 		evmkit.NewWalletPool(client, bob, carol, alice, alice),
 	} {
-		got, err := pool.Send(t.Context(), tx, key).Hash()
+		pending, err := pool.Send(t.Context(), tx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := pending.Hash()
 		if err != nil || got != hash {
 			t.Fatalf("retried hash = %s, %v; want %s", got, err, hash)
 		}
@@ -70,7 +88,7 @@ func TestWalletPoolRetriesAfterReorderAndResize(t *testing.T) {
 		changed := tx
 
 		changed.Value = units.Ether("2")
-		if err = pool.Send(t.Context(), changed, key).Err(); !errors.Is(err, evmkit.ErrKeyReused) {
+		if _, err = pool.Send(t.Context(), changed, key); !errors.Is(err, evmkit.ErrKeyReused) {
 			t.Fatalf("changed payment error = %v", err)
 		}
 	}
@@ -90,13 +108,13 @@ func TestWalletPoolRejectsAmbiguousJournalOwner(t *testing.T) {
 	key := evmkit.Key("colliding-key")
 
 	for _, signer := range []evmkit.Signer{alice, bob} {
-		if err := client.WithSigner(signer).Send(t.Context(), tx, key).Err(); err != nil {
+		if _, err := client.WithSigner(signer).Send(t.Context(), tx, key); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	pool := evmkit.NewWalletPool(client, alice, bob, carol)
-	if err := pool.Send(t.Context(), tx, key).Err(); !errors.Is(err, evmkit.ErrKeyReused) || !errors.Is(err, evmkit.ErrJournal) {
+	if _, err := pool.Send(t.Context(), tx, key); !errors.Is(err, evmkit.ErrKeyReused) || !errors.Is(err, evmkit.ErrJournal) {
 		t.Fatalf("ambiguous key error = %v", err)
 	}
 }
@@ -125,13 +143,21 @@ func TestWalletPoolsCoordinateConcurrentNewKeys(t *testing.T) {
 		go func() {
 			<-start
 
-			results <- pool.Send(ctx, tx, evmkit.Key("simultaneous-retry"))
+			pending, err := pool.Send(ctx, tx, evmkit.Key("simultaneous-retry"))
+			if err != nil {
+				t.Error(err)
+			}
+
+			results <- pending
 		}()
 	}
 
 	close(start)
 
 	first, second := <-results, <-results
+	if first == nil || second == nil {
+		t.Fatal("missing pooled transaction")
+	}
 
 	original, err := first.Hash()
 	if err != nil {

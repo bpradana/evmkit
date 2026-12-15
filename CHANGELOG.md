@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.4.0
+
+- Require Go 1.26 or newer and update dependencies to address the reported advisories.
+- Return pending attempts and explicit errors from wallet, contract and token writes.
+- Coordinate idempotency, nonce allocation and signed persistence in one atomic memory, PostgreSQL or SQLite store.
+- Generate one concrete contract binding with wallet-backed writes, typed revert errors and event iterators.
+- Rename token constructors to use a `New` prefix and make gas-consuming gap repair explicit.
+
+[Migration guide](docs/migration.md) · [Verification](docs/verification.md)
+
 ## v0.3.1
 
 - Support fee bumps and cancellation for EIP-7702 and EIP-4844. Blob replacements retain their sidecars and at least double all three fee fields.

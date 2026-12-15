@@ -10,7 +10,7 @@
 
 ## Quick start
 
-Requires Go 1.25 or newer. Run these commands from your Go project. If you are starting in an empty project directory, initialize it with `go mod init example.com/myapp` first.
+Requires Go 1.26 or newer. Run these commands from your Go project. If you are starting in an empty project directory, initialize it with `go mod init example.com/myapp` first.
 
 ```sh
 go get github.com/bpradana/evmkit@latest
@@ -80,11 +80,11 @@ func TestSendPayment(t *testing.T) {
 	alice := chain.Client().WithSigner(chain.Account("alice"))
 	bob := chain.Account("bob").Address()
 
-	payment := alice.Send(t.Context(), evmkit.Tx{
+	payment, err := alice.Send(t.Context(), evmkit.Tx{
 		To:    bob,
 		Value: units.Ether("1"),
 	})
-	if err := payment.Err(); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,6 +99,14 @@ func TestSendPayment(t *testing.T) {
 ```
 
 The [payments example](docs/examples/payments/payment_test.go) also tests recovery after a provider accepts the payment but loses the response. [Compare the same write in ethclient, abigen, and evmkit](docs/why-evmkit.md).
+
+## Use a durable store
+
+For a production sender, run the SQL adapter migration and pass the resulting
+PostgreSQL store to `evmkit.WithStore`. The application can keep the same
+wallet code as in the local example. Persist a stable business key and pass it
+as `evmkit.Key(id)` so a restart or lost RPC response can recover the same
+transaction. [Storage setup](docs/storage.md) · [Transaction recovery](docs/recovery.md)
 
 ## Examples
 
@@ -118,7 +126,7 @@ With your Go binary directory on `PATH`, run the generator from your contract pr
 evmkit gen --abi ./out/Vault.sol/Vault.json --pkg vault --out ./bindings/vault
 ```
 
-See the [CLI guide](docs/cli.md) for locating the executable, pinning the version, and checking generated bindings in CI.
+The generated package binds a contract address with `vault.New(client, address)`. Reads take a context. Writes also take the wallet and optional transaction settings such as an idempotency key. [Typed contracts and errors](docs/contracts.md) · [CLI generation](docs/cli.md)
 
 ## Try a payment without an RPC or private key
 
@@ -128,7 +136,7 @@ From a Go module with evmkit added, run the published payment recovery test. It 
 go test -mod=mod github.com/bpradana/evmkit/docs/examples/payments -run '^TestRecoverPayment$' -v
 ```
 
-For a real payment, use a funded testnet signer first. Persist the payment ID and configure a durable journal before relying on retries across restarts. [Send and recover transactions](docs/transactions.md) · [Journal setup](docs/journals.md)
+For a real payment, use a funded testnet signer first. Persist the payment ID and configure a durable store before relying on retries across restarts. [Send and recover transactions](docs/transactions.md) · [Storage setup](docs/storage.md)
 
 ## Build with evmkit
 

@@ -33,12 +33,15 @@ func NewWalletPool(c *Client, signers ...Signer) *WalletPool {
 // Send distributes unkeyed sends round-robin. A keyed send first checks all
 // configured signers' journals, then hashes the key if it is new. Keep prior
 // signers available for retries and coordinate membership across clients.
-func (p *WalletPool) Send(ctx context.Context, tx Tx, opts ...TxOption) *Pending {
+func (p *WalletPool) Send(ctx context.Context, tx Tx, opts ...TxOption) (*Pending, error) {
+	return submission(p.send(ctx, tx, options(opts)))
+}
+
+func (p *WalletPool) send(ctx context.Context, tx Tx, o txOptions) *Pending {
 	if len(p.wallets) == 0 {
-		return Failed(fmt.Errorf("%w: wallet pool has no signers", ErrNoSigner))
+		return failed(fmt.Errorf("%w: wallet pool has no signers", ErrNoSigner))
 	}
 
-	o := options(opts)
 	if o.key != "" {
 		return p.sendKeyed(ctx, tx, o)
 	}
@@ -63,7 +66,7 @@ func (p *WalletPool) sendKeyed(ctx context.Context, tx Tx, o txOptions) *Pending
 
 	ctx, done, err := c.activity(ctx)
 	if err != nil {
-		return Failed(err)
+		return failed(err)
 	}
 	defer done()
 
@@ -77,7 +80,7 @@ func (p *WalletPool) sendKeyed(ctx context.Context, tx Tx, o txOptions) *Pending
 	select {
 	case gate <- struct{}{}:
 	case <-ctx.Done():
-		return Failed(ctx.Err())
+		return failed(ctx.Err())
 	}
 
 	defer func() {
@@ -98,12 +101,12 @@ func (p *WalletPool) sendKeyed(ctx context.Context, tx Tx, o txOptions) *Pending
 
 		found, err := wallet.hasPoolKey(ctx, o.key)
 		if err != nil {
-			return Failed(err)
+			return failed(err)
 		}
 
 		if found {
 			if owner != nil {
-				return Failed(journalError(ErrKeyReused))
+				return failed(journalError(ErrKeyReused))
 			}
 
 			owner = wallet

@@ -35,10 +35,11 @@ type SimResult struct {
 	GasUsed uint64
 }
 
-// Cost estimates the execution and additional L1 costs in wei.
+// Cost estimates the network fee in wei using the transaction fee caps.
 type Cost struct {
 	Gas       uint64
 	Execution *big.Int
+	Blob      *big.Int
 	L1        *big.Int
 	Total     *big.Int
 }
@@ -104,16 +105,17 @@ func (w *Wallet) Address() common.Address {
 }
 
 type txOptions struct {
-	sqlTx      *sql.Tx
-	key        string
-	nonce      *uint64
-	gas        GasStrategy
-	legacy     bool
-	noEstimate bool
-	noSimulate bool
-	all        bool
-	matchNonce *uint64
-	delegate   *common.Address
+	sqlTx           *sql.Tx
+	key             string
+	nonce           *uint64
+	gas             GasStrategy
+	legacy          bool
+	noEstimate      bool
+	noSimulate      bool
+	checkSimulation func([]byte) error
+	all             bool
+	matchNonce      *uint64
+	delegate        *common.Address
 }
 
 // TxOption changes policy for one transaction.
@@ -169,6 +171,14 @@ func NoSimulate() TxOption {
 	}
 }
 
+// ValidateSimulation checks the return bytes when simulation is enabled.
+// A failed check aborts preparation before any nonce is committed.
+func ValidateSimulation(check func([]byte) error) TxOption {
+	return func(o *txOptions) {
+		o.checkSimulation = check
+	}
+}
+
 // BroadcastAll sends the same signed bytes to every configured RPC.
 func BroadcastAll() TxOption {
 	return func(o *txOptions) {
@@ -193,34 +203,55 @@ func options(opts []TxOption) txOptions {
 	return o
 }
 
-// Send prepares, journals, and broadcasts a transaction. Inspect the returned
-// Pending to check signing and broadcast errors.
-func (w *Wallet) Send(ctx context.Context, tx Tx, opts ...TxOption) *Pending {
-	return w.submit(ctx, tx, false, true, options(opts))
+// Send validates, signs, persists and broadcasts a transaction. It returns a
+// handle alongside an error when a signed attempt exists. Recover that attempt
+// before retrying an operation with an uncertain outcome.
+func (w *Wallet) Send(ctx context.Context, tx Tx, opts ...TxOption) (*Pending, error) {
+	return submission(w.submit(ctx, tx, false, true, options(opts)))
+}
+
+func submission(p *Pending) (*Pending, error) {
+	if p.tx == nil {
+		return nil, p.err
+	}
+
+	return p, p.err
 }
 
 // SendAndWait submits a transaction and waits using the client's confirmations.
 func (w *Wallet) SendAndWait(ctx context.Context, tx Tx, opts ...TxOption) (*Receipt, error) {
-	return w.Send(ctx, tx, opts...).Wait(ctx)
+	p, err := w.Send(ctx, tx, opts...)
+	if p == nil {
+		return nil, err
+	}
+
+	var receipt *Receipt
+	if err == nil {
+		receipt, err = p.Wait(ctx)
+	}
+
+	if err != nil {
+		err = &TransactionError{
+			Hash:  p.tx.Hash(),
+			Nonce: p.tx.Nonce(),
+			Cause: err,
+		}
+	}
+
+	return receipt, err
 }
 
 // Deploy submits bytecode with optional pre-encoded ABI constructor arguments.
 //
 // Deprecated: use DeployCode to pass initialization code and transaction options
 // separately, or contract.Deploy to encode ABI constructor arguments.
-func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pending {
+func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) (*Pending, error) {
 	if w.c.cfg.Mode == "read_only" {
-		return &Pending{
-			w:   w,
-			err: ErrReadOnly,
-		}
+		return nil, ErrReadOnly
 	}
 
 	if len(bytecode) == 0 {
-		return &Pending{
-			w:   w,
-			err: ErrMissingBytecode,
-		}
+		return nil, ErrMissingBytecode
 	}
 
 	data := append([]byte(nil), bytecode...)
@@ -234,10 +265,7 @@ func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pend
 		case TxOption:
 			opts = append(opts, value)
 		default:
-			return &Pending{
-				w:   w,
-				err: ErrInvalidConstructorArgs,
-			}
+			return nil, ErrInvalidConstructorArgs
 		}
 	}
 
@@ -246,29 +274,27 @@ func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) *Pend
 
 // DeployCode submits contract initialization code, including any ABI-encoded
 // constructor arguments already appended by the caller.
-func (w *Wallet) DeployCode(ctx context.Context, initCode []byte, opts ...TxOption) *Pending {
+func (w *Wallet) DeployCode(ctx context.Context, initCode []byte, opts ...TxOption) (*Pending, error) {
 	if w.c.cfg.Mode == "read_only" {
-		return &Pending{
-			w:   w,
-			err: ErrReadOnly,
-		}
+		return nil, ErrReadOnly
 	}
 
 	if len(initCode) == 0 {
-		return &Pending{
-			w:   w,
-			err: ErrMissingBytecode,
-		}
+		return nil, ErrMissingBytecode
 	}
 
-	return w.submit(ctx, Tx{
+	return submission(w.submit(ctx, Tx{
 		Data: append([]byte(nil), initCode...),
-	}, true, true, options(opts))
+	}, true, true, options(opts)))
 }
 
 // Prepare signs and journals a transaction without broadcasting it.
 func (w *Wallet) Prepare(ctx context.Context, tx Tx, opts ...TxOption) (*types.Transaction, error) {
 	p := w.submit(ctx, tx, false, false, options(opts))
+	if p.err != nil {
+		return nil, p.err
+	}
+
 	return p.tx, p.err
 }
 
@@ -289,12 +315,8 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		return fail(ErrNoSigner)
 	}
 
-	if !deploy && tx.To == (common.Address{}) {
-		return fail(ErrMissingRecipient)
-	}
-
-	if tx.Value != nil && (tx.Value.Sign() < 0 || tx.Value.BitLen() > 256) {
-		return fail(ErrInvalidValue)
+	if err := validateTx(tx, deploy); err != nil {
+		return fail(err)
 	}
 
 	ctx, done, err := w.c.activity(ctx)
@@ -319,7 +341,7 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		var ok bool
 
 		inTx, ok = w.c.journal.(TransactionalJournal)
-		if broadcast || dry || !ok || w.c.nonce != nil {
+		if broadcast || dry || !ok || w.c.nonce != nil || w.c.store != nil {
 			return fail(ErrInvalidJournalTransaction)
 		}
 	}
@@ -339,52 +361,34 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		return fail(err)
 	}
 
-	if !dry {
+	if !dry && w.c.store == nil {
 		if err = w.flushBlocked(ctx, state, broadcast); err != nil {
 			return fail(err)
 		}
+	}
 
-		if o.key != "" {
-			var (
-				e     Entry
-				found bool
-			)
-			if inTx != nil {
-				e, found, err = inTx.ByKeyInTx(ctx, o.sqlTx, from, o.key)
-			} else {
-				e, found, err = w.c.journal.ByKey(ctx, from, o.key)
+	if !dry && o.key != "" {
+		var (
+			e     Entry
+			found bool
+		)
+
+		if inTx != nil {
+			e, found, err = inTx.ByKeyInTx(ctx, o.sqlTx, from, o.key)
+		} else {
+			e, found, err = w.c.journal.ByKey(ctx, from, o.key)
+		}
+
+		if err != nil {
+			return fail(journalError(err))
+		}
+
+		if found {
+			if e.ChainID != w.c.ChainID() || e.Payload != identity {
+				return fail(ErrKeyReused)
 			}
 
-			if err != nil {
-				return fail(journalError(err))
-			}
-
-			if found {
-				if e.ChainID != w.c.ChainID() || e.Payload != identity {
-					return fail(ErrKeyReused)
-				}
-
-				p, err = w.fromEntry(e)
-				if err != nil {
-					return fail(err)
-				}
-
-				if broadcast && e.State != EntryFinal && e.State != EntrySuperseded {
-					entries, err := p.candidates(ctx)
-					if err != nil {
-						return fail(err)
-					}
-
-					active, err := w.fromEntry(entries[len(entries)-1])
-					if err != nil {
-						return fail(err)
-					}
-
-					p.err = w.broadcast(ctx, active, o.all)
-				}
-
-				return p
-			}
+			return w.resume(ctx, e, broadcast, o.all)
 		}
 	}
 
@@ -402,8 +406,15 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 
 		call = txCall(from, tx, deploy)
 		if dry || *w.c.cfg.Simulate && !o.noSimulate {
-			if _, err = w.simulate(ctx, call); err != nil {
+			output, err := w.simulate(ctx, call)
+			if err != nil {
 				return err
+			}
+
+			if o.checkSimulation != nil {
+				if err := o.checkSimulation(output); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -420,72 +431,86 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		return err
 	}
 
+	build := func(nonce uint64) (*types.Transaction, error) {
+		if o.matchNonce != nil && *o.matchNonce != nonce {
+			return nil, ErrNonceMismatch
+		}
+
+		if o.delegate != nil {
+			auth, err := w.SignSetCodeAuthorization(ctx, *o.delegate, nonce+1)
+			if err != nil {
+				return nil, err
+			}
+
+			tx.AuthorizationList = []types.SetCodeAuthorization{auth}
+
+			if err := preflight(); err != nil {
+				return nil, err
+			}
+		}
+
+		if err := w.validateAuthorizations(tx.AuthorizationList, nonce); err != nil {
+			return nil, err
+		}
+
+		unsigned := w.transaction(tx, call.To, gas, fees, nonce)
+
+		cost, err := w.cost(ctx, unsigned)
+		if err != nil {
+			return nil, err
+		}
+
+		balance, err := w.c.Balance(ctx, from, PendingBlock)
+		if isPendingUnsupported(err) {
+			balance, err = w.c.Balance(ctx, from)
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		if needed := new(big.Int).Add(cost.Total, unsigned.Value()); balance.Cmp(needed) < 0 {
+			return nil, fmt.Errorf("%w: balance %s wei, need %s wei", ErrInsufficientFunds, balance, needed)
+		}
+
+		return w.signTx(ctx, unsigned)
+	}
+
 	if o.delegate == nil {
 		if err := preflight(); err != nil {
+			if !dry && w.c.store != nil && o.key != "" {
+				return w.recoverAfterPreflight(ctx, from, identity, o, broadcast, err)
+			}
+
 			return fail(err)
 		}
 	}
 
-	nonce, managed, err := w.reserve(ctx, state, from, o, dry, broadcast)
+	if !dry && w.c.store != nil {
+		p = w.prepareStored(ctx, from, identity, o, broadcast, build)
+		if p.err != nil && (!errors.Is(p.err, ErrUnderpriced) || errors.Is(p.err, ErrBroadcastUnknown) || errors.Is(p.err, ErrJournal)) {
+			return p
+		}
+
+		return w.bumpUnderpriced(ctx, p, state, o.all)
+	}
+
+	nonce, managed, err := w.reserve(ctx, state, from, o, dry, false)
 	if err != nil {
 		return fail(err)
 	}
 
-	signed := false
-
+	p.tx, err = build(nonce)
 	if managed {
+		signed := err == nil
 		defer func() {
 			w.c.nonce.Done(from, nonce, signed)
 		}()
 	}
 
-	if o.matchNonce != nil && *o.matchNonce != nonce {
-		return fail(ErrNonceMismatch)
-	}
-
-	if o.delegate != nil {
-		auth, err := w.SignSetCodeAuthorization(ctx, *o.delegate, nonce+1)
-		if err != nil {
-			return fail(err)
-		}
-
-		tx.AuthorizationList = []types.SetCodeAuthorization{auth}
-
-		if err := preflight(); err != nil {
-			return fail(err)
-		}
-	}
-
-	if err := w.validateAuthorizations(tx.AuthorizationList, nonce); err != nil {
-		return fail(err)
-	}
-
-	unsigned := w.transaction(tx, call.To, gas, fees, nonce)
-
-	cost, err := w.cost(ctx, unsigned)
 	if err != nil {
 		return fail(err)
 	}
-
-	balance, err := w.c.Balance(ctx, from, PendingBlock)
-	if isPendingUnsupported(err) {
-		balance, err = w.c.Balance(ctx, from)
-	}
-
-	if err != nil {
-		return fail(err)
-	}
-
-	if needed := new(big.Int).Add(cost.Total, unsigned.Value()); balance.Cmp(needed) < 0 {
-		return fail(fmt.Errorf("%w: balance %s wei, need %s wei", ErrInsufficientFunds, balance, needed))
-	}
-
-	p.tx, err = w.signTx(ctx, unsigned)
-	if err != nil {
-		return fail(err)
-	}
-
-	signed = true
 
 	if dry {
 		p.dry = true
@@ -531,17 +556,23 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 			state.initialized = false
 		}
 
-		for i := 0; errors.Is(p.err, ErrUnderpriced) && !errors.Is(p.err, ErrBroadcastUnknown) && i < w.c.cfg.Gas.MaxBumps; i++ {
-			next, err := p.replaceLocked(ctx, state, false, bumpOptions{
-				percent: w.c.cfg.Gas.FeeBump,
-				all:     o.all,
-			})
-			if next != nil {
-				p = next
-			}
+		return w.bumpUnderpriced(ctx, p, state, o.all)
+	}
 
-			p.err = err
+	return p
+}
+
+func (w *Wallet) bumpUnderpriced(ctx context.Context, p *Pending, state *accountState, all bool) *Pending {
+	for i := 0; errors.Is(p.err, ErrUnderpriced) && !errors.Is(p.err, ErrBroadcastUnknown) && i < w.c.cfg.Gas.MaxBumps; i++ {
+		next, err := p.replaceLocked(ctx, state, false, bumpOptions{
+			percent: w.c.cfg.Gas.FeeBump,
+			all:     all,
+		})
+		if next != nil {
+			p = next
 		}
+
+		p.err = err
 	}
 
 	return p

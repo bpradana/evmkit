@@ -54,6 +54,7 @@ type bindingDeclaration struct {
 	Indexed   []bindingField
 	Events    string
 	Filtered  string
+	Watch     string
 }
 
 type bindingDeployment struct {
@@ -144,6 +145,7 @@ func describeBinding(pkg, source, bytecode string, spec abi.ABI) bindingData {
 			Fields:    fields,
 			Indexed:   indexed,
 			Events:    unique(eventName+"Events", usedMembers),
+			Watch:     unique("Watch"+eventName, usedMembers),
 		}
 		if len(indexed) > 0 {
 			declaration.Filtered = unique(eventName+"FilteredEvents", usedMembers)
@@ -243,9 +245,9 @@ func (types *bindingTypes) methods(spec abi.ABI) []bindingMethod {
 		case method.Payable:
 			types.usesBigInt = true
 
-			reserved = append(reserved, "w", "value", "opts")
+			reserved = append(reserved, "r", "wallet", "value", "opts")
 		default:
-			reserved = append(reserved, "w", "opts")
+			reserved = append(reserved, "r", "wallet", "opts")
 		}
 
 		method.Params = types.params(m.Inputs, reserved...)

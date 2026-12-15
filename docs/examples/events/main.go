@@ -55,7 +55,7 @@ func run(ctx context.Context, out io.Writer, args []string, opts ...evmkit.Optio
 		_ = client.Close()
 	}()
 
-	stream := tokens.ERC20(client, address).Transfers(ctx, tokens.TransferFilter{})
+	stream := tokens.NewERC20(client, address).Transfers(ctx, tokens.TransferFilter{})
 	for transfer, err := range stream.Between(start, evmkit.AtBlock(end)) {
 		if err != nil {
 			return err

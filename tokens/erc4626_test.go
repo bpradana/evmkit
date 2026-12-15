@@ -14,7 +14,7 @@ func TestERC4626ReadsAssetQuotesAndLimits(t *testing.T) {
 	owner := common.HexToAddress("0x33")
 	amount, result := big.NewInt(15), big.NewInt(27)
 	client, fake := tokenRPC(t, addressWord(underlying), uintWord(result))
-	vault := ERC4626(client, address)
+	vault := NewERC4626(client, address)
 
 	asset, err := vault.Asset(t.Context())
 	if err != nil || asset != underlying {
@@ -80,22 +80,51 @@ func TestERC4626WritesInAssetAndShareUnits(t *testing.T) {
 	client, signer := dryRunTokenSigner(t)
 	address, receiver, owner := common.HexToAddress("0x1111"), common.HexToAddress("0x22"), common.HexToAddress("0x33")
 	assets, shares, zero := big.NewInt(125), big.NewInt(87), new(big.Int)
-	w := ERC4626(client, address).WithWallet(client.WithSigner(signer))
+	w := NewERC4626(client, address).WithWallet(client.WithSigner(signer))
 
-	assertTokenTx(t, signer, w.Deposit(t.Context(), assets, receiver), address, zero,
+	pending1, err := w.Deposit(t.Context(), assets, receiver)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending1, address, zero,
 		"deposit(uint256,address)", uintWord(assets), addressWord(receiver))
-	assertTokenTx(t, signer, w.Mint(t.Context(), shares, receiver), address, zero,
+
+	pending2, err := w.Mint(t.Context(), shares, receiver)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending2, address, zero,
 		"mint(uint256,address)", uintWord(shares), addressWord(receiver))
-	assertTokenTx(t, signer, w.Withdraw(t.Context(), assets, receiver, owner), address, zero,
+
+	pending3, err := w.Withdraw(t.Context(), assets, receiver, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending3, address, zero,
 		"withdraw(uint256,address,address)", uintWord(assets), addressWord(receiver), addressWord(owner))
-	assertTokenTx(t, signer, w.Redeem(t.Context(), shares, receiver, owner), address, zero,
+
+	pending4, err := w.Redeem(t.Context(), shares, receiver, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending4, address, zero,
 		"redeem(uint256,address,address)", uintWord(shares), addressWord(receiver), addressWord(owner))
-	assertTokenTx(t, signer, w.Shares().Approve(t.Context(), receiver, shares), address, zero,
+
+	pending5, err := w.Shares().Approve(t.Context(), receiver, shares)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending5, address, zero,
 		"approve(address,uint256)", addressWord(receiver), uintWord(shares))
 
 	previous := signer.latest
 
-	if err := w.Redeem(t.Context(), nil, receiver, owner).Err(); err == nil {
+	if _, err := w.Redeem(t.Context(), nil, receiver, owner); err == nil {
 		t.Fatal("accepted nil share amount")
 	}
 

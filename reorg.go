@@ -136,14 +136,6 @@ func (p *Pending) monitorReceipt(r *types.Receipt, tx *types.Transaction) {
 					r.TxHash,
 				})
 
-				entries, err := p.candidates(ctx)
-				if err == nil {
-					active, decodeErr := p.w.fromEntry(entries[len(entries)-1])
-					if decodeErr == nil {
-						_ = p.w.broadcast(ctx, active, false)
-					}
-				}
-
 				return
 			}
 
@@ -153,10 +145,6 @@ func (p *Pending) monitorReceipt(r *types.Receipt, tx *types.Transaction) {
 
 			finalized, err := c.header(ctx, big.NewInt(int64(gethrpc.FinalizedBlockNumber)))
 			if err == nil && finalized.Number.Cmp(r.BlockNumber) >= 0 {
-				if entries, err := p.candidates(ctx); err == nil {
-					p.settle(ctx, entries, tx.Hash())
-				}
-
 				return
 			}
 		}

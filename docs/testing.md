@@ -16,12 +16,12 @@ chain := evmtest.New(t)
 wallet := chain.Client().WithSigner(chain.Account("alice"))
 recipient := chain.Account("bob").Address()
 
-pending := wallet.Send(t.Context(), evmkit.Tx{
+pending, err := wallet.Send(t.Context(), evmkit.Tx{
 	To:    recipient,
 	Value: units.Ether("1"),
 }, evmkit.Key("local-payment"))
 
-if err := pending.Err(); err != nil {
+if err != nil {
 	t.Fatal(err)
 }
 

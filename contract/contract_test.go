@@ -33,7 +33,7 @@ func TestDecodeScalarsAndNamedFields(t *testing.T) {
 	})
 
 	addr := common.HexToAddress("0x1")
-	token := tokens.ERC20(c, addr)
+	token := tokens.NewERC20(c, addr)
 
 	n, err := token.BalanceOf(t.Context(), addr)
 	if err != nil || n.Cmp(big.NewInt(9)) != 0 {
@@ -169,13 +169,13 @@ func TestContractValidationAndWriteValue(t *testing.T) {
 	}
 
 	w := client.WithSigner(alice)
-	if err := contract.Write(t.Context(), c, w, "missing", nil).Err(); err == nil {
+	if _, err := contract.Write(t.Context(), c, w, "missing", nil); err == nil {
 		t.Fatal("unknown method sent")
 	}
 
-	p := contract.WriteValue(t.Context(), c, w, units.Ether("1"), "accept", []any{true}, evmkit.Key("write-value"))
-	if err := p.Err(); err != nil {
-		t.Fatal(err)
+	p, pErr := contract.WriteValue(t.Context(), c, w, units.Ether("1"), "accept", []any{true}, evmkit.Key("write-value"))
+	if pErr != nil {
+		t.Fatal(pErr)
 	}
 
 	chain.Mine(1)
@@ -228,9 +228,9 @@ func ExampleMethodCall_Send() {
 	wallet := chain.Client().WithSigner(chain.Account("alice"))
 
 	// This fixture accepts any calldata and does not write storage.
-	deploy := wallet.DeployCode(ctx, []byte{0x60, 0x01, 0x60, 0x00, 0xf3})
-	if err := deploy.Err(); err != nil {
-		panic(err)
+	deploy, deployErr := wallet.DeployCode(ctx, []byte{0x60, 0x01, 0x60, 0x00, 0xf3})
+	if deployErr != nil {
+		panic(deployErr)
 	}
 
 	chain.Mine(1)
@@ -244,9 +244,9 @@ func ExampleMethodCall_Send() {
 		`["function setEnabled(bool enabled)"]`,
 	)
 
-	write := switchContract.Method("setEnabled", true).Send(ctx, wallet, evmkit.Key("enable-feature"))
-	if err := write.Err(); err != nil {
-		panic(err)
+	write, writeErr := switchContract.Method("setEnabled", true).Send(ctx, wallet, evmkit.Key("enable-feature"))
+	if writeErr != nil {
+		panic(writeErr)
 	}
 
 	chain.Mine(1)

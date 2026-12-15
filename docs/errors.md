@@ -561,3 +561,23 @@ Compare the RPC chain ID and configured preset.
 **Related.** [ErrInvalidTypedTx](#errinvalidtypedtx), [ErrSignerMismatch](#errsignermismatch)
 
 **Next** · [Troubleshooting](troubleshooting.md)
+
+
+## ErrNonceConflict
+
+The requested nonce conflicts with managed state. Inspect the operation and
+its attempts. Use SpeedUp or Cancel to replace an existing attempt. Use
+PlanRepair before resolving a gap.
+
+## ErrCommitUnknown
+
+The store could not tell whether it committed a signed attempt. Recover by
+the original key or use the nonce and hash from `*evmkit.CommitError` with
+`wallet.PendingByHash`. A keyed retry coordinates with the database before
+it can sign. [Recovery walkthrough](recovery.md)
+
+## ErrBroadcastAcknowledged
+
+The provider acknowledged the broadcast while the store failed to update its
+submission state. Wait on the original attempt and restore store connectivity
+before depending on tracking updates.

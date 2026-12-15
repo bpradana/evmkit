@@ -57,7 +57,7 @@ func (w *Wallet) reserve(ctx context.Context, s *accountState, from common.Addre
 	}
 
 	if !s.initialized && s.preparing == nil {
-		if err := w.resync(ctx, s, from, repair, o.sqlTx); err != nil {
+		if err := w.resync(ctx, s, from, repair, false, o.sqlTx); err != nil {
 			return 0, false, err
 		}
 	}
@@ -69,7 +69,7 @@ func (w *Wallet) reserve(ctx context.Context, s *accountState, from common.Addre
 	return s.next, false, nil
 }
 
-func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Address, repair bool, tx *sql.Tx) error {
+func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Address, repair, fill bool, tx *sql.Tx) error {
 	n, err := w.c.Nonce(ctx, from)
 	if err != nil {
 		return err
@@ -86,24 +86,12 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 		return journalError(err)
 	}
 
-	entries := make(map[uint64]Entry)
-
-	next := max(n, s.next)
-	for _, e := range open {
-		if e.ChainID != w.c.ChainID() || e.Nonce < n {
-			continue
-		}
-
-		if e.Nonce == math.MaxUint64 {
-			return fmt.Errorf("%w: journal nonce exhausted", ErrNonceExhausted)
-		}
-
-		if old, ok := entries[e.Nonce]; !ok || old.CreatedAt.Before(e.CreatedAt) {
-			entries[e.Nonce] = e
-		}
-
-		next = max(next, e.Nonce+1)
+	entries, next, err := recoveryAttempts(open, w.c.ChainID(), n)
+	if err != nil {
+		return err
 	}
+
+	next = max(next, s.next)
 
 	if next-n > 1024 {
 		return fmt.Errorf("%w: journal nonce span exceeds 1024; repair manually", ErrJournal)
@@ -125,8 +113,8 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 			continue
 		}
 
-		if !repair {
-			return fmt.Errorf("evmkit: nonce %d is missing below journal head %d; call Wallet.Repair before preparing", nonce, next)
+		if !fill {
+			return fmt.Errorf("%w: nonce %d is missing below journal head %d", ErrNonceConflict, nonce, next)
 		}
 
 		if err = w.fillGap(ctx, s, from, nonce); err != nil {
@@ -140,9 +128,24 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 	return nil
 }
 
-// Repair reconciles the default local allocator with a sender's journal. It
-// resends existing signed bytes and fills journal gaps with zero-value self-transfers.
-func (w *Wallet) Repair(ctx context.Context) error {
+// RepairOption changes which mutations Repair may perform.
+type RepairOption func(*bool)
+
+// FillNonceGaps authorizes zero-value self-transfers that consume gas.
+func FillNonceGaps() RepairOption {
+	return func(fill *bool) {
+		*fill = true
+	}
+}
+
+// Repair rebroadcasts stored attempts. Gaps are filled only when explicitly
+// authorized with FillNonceGaps.
+func (w *Wallet) Repair(ctx context.Context, opts ...RepairOption) error {
+	fill := false
+	for _, opt := range opts {
+		opt(&fill)
+	}
+
 	if w.c.cfg.Mode != "live" {
 		return ErrReadOnly
 	}
@@ -177,7 +180,7 @@ func (w *Wallet) Repair(ctx context.Context) error {
 		return err
 	}
 
-	return w.resync(ctx, state, from, true, nil)
+	return w.resync(ctx, state, from, true, fill, nil)
 }
 
 func (w *Wallet) fillGap(ctx context.Context, state *accountState, from common.Address, nonce uint64) error {
@@ -191,24 +194,159 @@ func (w *Wallet) fillGap(ctx context.Context, state *accountState, from common.A
 		return err
 	}
 
-	signed, err := w.signTx(ctx, w.transaction(tx, &from, tx.Gas, fees, nonce))
+	build := func() (Entry, error) {
+		signed, err := w.signTx(ctx, w.transaction(tx, &from, tx.Gas, fees, nonce))
+		if err != nil {
+			return Entry{}, err
+		}
+
+		entry, err := w.entry(signed, common.Hash{}, "")
+		entry.Cancellation = true
+
+		return entry, err
+	}
+
+	var entry Entry
+	if w.c.store != nil {
+		entry, err = w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
+			entries, err := account.ByNonce(ctx, nonce)
+			if err != nil {
+				return Entry{}, journalError(err)
+			}
+
+			if len(entries) != 0 {
+				return Entry{}, ErrNonceConflict
+			}
+
+			network, err := w.c.Nonce(ctx, from)
+			if err != nil {
+				return Entry{}, err
+			}
+
+			if nonce < network {
+				return Entry{}, ErrNonceTooLow
+			}
+
+			return build()
+		})
+	} else {
+		entry, err = build()
+		if err == nil {
+			err = w.persist(ctx, state, entry, true)
+		}
+	}
+
 	if err != nil {
 		return err
 	}
 
-	entry, err := w.entry(signed, common.Hash{}, "")
+	pending, err := w.fromEntry(entry)
 	if err != nil {
 		return err
 	}
 
-	entry.Cancellation = true
-	if err = w.persist(ctx, state, entry, true); err != nil {
-		return err
+	return w.broadcast(ctx, pending, false)
+}
+
+// RecoveryPlan lists known signed attempts and missing nonces above the
+// provider's pending nonce. It reflects a snapshot that may change.
+type RecoveryPlan struct {
+	NetworkNonce uint64
+	Attempts     []RecoveryAttempt
+	Gaps         []uint64
+}
+
+// RecoveryAttempt identifies the stored attempt Repair can rebroadcast.
+type RecoveryAttempt struct {
+	Nonce uint64
+	Hash  common.Hash
+	State EntryState
+}
+
+// PlanRepair inspects the sender and journal without signing or broadcasting.
+func (w *Wallet) PlanRepair(ctx context.Context) (RecoveryPlan, error) {
+	if w.signer == nil {
+		return RecoveryPlan{}, ErrNoSigner
 	}
 
-	return w.broadcast(ctx, &Pending{
-		w:     w,
-		tx:    signed,
-		entry: entry,
-	}, false)
+	return w.c.PlanRepair(ctx, w.Address())
+}
+
+// PlanRepair inspects the sender's configured journal without requiring a signer.
+func (c *Client) PlanRepair(ctx context.Context, from common.Address) (RecoveryPlan, error) {
+	var plan RecoveryPlan
+	if c.cfg.Mode != "live" {
+		return plan, ErrReadOnly
+	}
+
+	ctx, done, err := c.activity(ctx)
+	if err != nil {
+		return plan, err
+	}
+	defer done()
+
+	plan.NetworkNonce, err = c.Nonce(ctx, from)
+	if err != nil {
+		return plan, err
+	}
+
+	entries, err := c.journal.Open(ctx, from)
+	if err != nil {
+		return plan, journalError(err)
+	}
+
+	candidates, head, err := recoveryAttempts(entries, c.ChainID(), plan.NetworkNonce)
+	if err != nil {
+		return plan, err
+	}
+
+	if head-plan.NetworkNonce > 1024 {
+		return plan, fmt.Errorf("%w: journal nonce span exceeds 1024", ErrJournal)
+	}
+
+	for nonce := plan.NetworkNonce; nonce < head; nonce++ {
+		if candidate, found := candidates[nonce]; found {
+			plan.Attempts = append(plan.Attempts, RecoveryAttempt{
+				Nonce: nonce,
+				Hash:  candidate.Hash,
+				State: candidate.State,
+			})
+		} else {
+			plan.Gaps = append(plan.Gaps, nonce)
+		}
+	}
+
+	return plan, nil
+}
+
+func recoveryAttempts(entries []Entry, chain, network uint64) (map[uint64]Entry, uint64, error) {
+	replaced := make(map[common.Hash]bool)
+
+	for _, entry := range entries {
+		if entry.ChainID == chain && entry.Nonce >= network && entry.Replaces != (common.Hash{}) {
+			replaced[entry.Replaces] = true
+		}
+	}
+
+	tips := make(map[uint64]Entry)
+
+	head := network
+	for _, entry := range entries {
+		if entry.ChainID != chain || entry.Nonce < network || replaced[entry.Hash] {
+			continue
+		}
+
+		if entry.Nonce == math.MaxUint64 {
+			return nil, 0, ErrNonceExhausted
+		}
+
+		if _, exists := tips[entry.Nonce]; exists {
+			return nil, 0, fmt.Errorf("%w: multiple recovery attempts at nonce %d", ErrNonceConflict, entry.Nonce)
+		}
+
+		tips[entry.Nonce] = entry
+		head = max(head, entry.Nonce+1)
+	}
+
+	return tips, head, nil
 }

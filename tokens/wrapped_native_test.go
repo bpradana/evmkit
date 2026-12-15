@@ -18,7 +18,7 @@ import (
 func TestWrappedNativeDepositAndWithdraw(t *testing.T) {
 	client, signer := dryRunTokenSigner(t)
 	address := common.HexToAddress("0x1234")
-	reader := WrappedNative(client, address)
+	reader := NewWrappedNative(client, address)
 	writer := reader.WithWallet(client.WithSigner(signer))
 	amount := big.NewInt(123)
 
@@ -26,19 +26,36 @@ func TestWrappedNativeDepositAndWithdraw(t *testing.T) {
 		t.Fatal("wrapped token should expose the bound ERC-20 address")
 	}
 
-	assertTokenTx(t, signer, writer.Deposit(t.Context(), amount), address, amount, "deposit()")
-	assertTokenTx(t, signer, writer.Withdraw(t.Context(), amount), address, new(big.Int), "withdraw(uint256)", uintWord(amount))
-	assertTokenTx(t, signer, writer.Transfer(t.Context(), signer.Address(), amount), address, new(big.Int), "transfer(address,uint256)", addressWord(signer.Address()), uintWord(amount))
+	pending1, err := writer.Deposit(t.Context(), amount)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending1, address, amount, "deposit()")
+
+	pending2, err := writer.Withdraw(t.Context(), amount)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending2, address, new(big.Int), "withdraw(uint256)", uintWord(amount))
+
+	pending3, err := writer.Transfer(t.Context(), signer.Address(), amount)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTokenTx(t, signer, pending3, address, new(big.Int), "transfer(address,uint256)", addressWord(signer.Address()), uintWord(amount))
 
 	previous := signer.latest
 	overflow := new(big.Int).Lsh(big.NewInt(1), 256)
 
 	for _, invalid := range []*big.Int{nil, big.NewInt(-1), overflow} {
-		if err := writer.Deposit(t.Context(), invalid).Err(); err == nil {
+		if _, err := writer.Deposit(t.Context(), invalid); err == nil {
 			t.Fatalf("accepted invalid deposit amount %v", invalid)
 		}
 
-		if err := writer.Withdraw(t.Context(), invalid).Err(); err == nil {
+		if _, err := writer.Withdraw(t.Context(), invalid); err == nil {
 			t.Fatalf("accepted invalid withdrawal amount %v", invalid)
 		}
 	}

@@ -3,15 +3,18 @@ package evmkit
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"time"
 
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
@@ -24,8 +27,7 @@ type Pending struct {
 	err   error
 }
 
-// Failed returns a Pending that reports err. Bindings use it for encoding failures.
-func Failed(err error) *Pending {
+func failed(err error) *Pending {
 	return &Pending{
 		err: err,
 	}
@@ -55,6 +57,8 @@ func (p *Pending) Nonce() uint64 {
 }
 
 // Err returns the immediate preparation or submission error.
+//
+// Check the error returned by the wallet operation in new code.
 func (p *Pending) Err() error {
 	return p.err
 }
@@ -105,7 +109,7 @@ func (p *Pending) Wait(ctx context.Context, opts ...WaitOption) (*Receipt, error
 }
 
 func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry, error) {
-	if p.err != nil && !errors.Is(p.err, ErrBroadcastUnknown) && !errors.Is(p.err, ErrNonceTooLow) {
+	if p.err != nil && !errors.Is(p.err, ErrBroadcastUnknown) && !errors.Is(p.err, ErrNonceTooLow) && !errors.Is(p.err, ErrBroadcastAcknowledged) {
 		return nil, Entry{}, p.err
 	}
 
@@ -207,8 +211,12 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 				return nil, Entry{}, err
 			}
 
-			if o.finalized && !p.settle(ctx, candidates, candidate.Hash) {
-				return nil, Entry{}, errors.Join(ErrBroadcastUnknown, ErrJournal)
+			if o.finalized {
+				if err := p.settle(ctx, candidates, receipt); err != nil {
+					return &Receipt{
+						Receipt: receipt,
+					}, candidate, journalError(err)
+				}
 			}
 
 			if !o.finalized {
@@ -239,8 +247,10 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 
 		if receiptsMissing && !foundReceipt {
 			if r, err := p.externalReplacement(ctx, o, candidates); err != nil {
-				if o.finalized && !p.settle(ctx, candidates, common.Hash{}) {
-					return nil, Entry{}, errors.Join(ErrBroadcastUnknown, ErrJournal)
+				if o.finalized {
+					if storeErr := p.settle(ctx, candidates, nil); storeErr != nil {
+						return r, Entry{}, errors.Join(err, journalError(storeErr))
+					}
 				}
 
 				return r, Entry{}, err
@@ -264,7 +274,11 @@ func (p *Pending) wait(ctx context.Context, opts []WaitOption) (*Receipt, Entry,
 
 			if o.every > 0 && !time.Now().Before(nextBump) {
 				next, err := active.SpeedUp(ctx, BumpMaxFee(o.maxFee))
-				if next != nil && (err == nil || errors.Is(err, ErrBroadcastUnknown)) {
+				if err != nil && !errors.Is(err, ErrBroadcastUnknown) {
+					return nil, Entry{}, err
+				}
+
+				if next != nil {
 					active = next
 				}
 
@@ -343,8 +357,25 @@ func (p *Pending) attempts(ctx context.Context) ([]Entry, bool, error) {
 		return nil, false, journalError(errors.New("journal changed transaction identity"))
 	}
 
-	// Check the newest replacement last when choosing bytes to rebroadcast.
+	// Follow replacement ancestry before using timestamps, which may differ
+	// between processes.
+	parents := make(map[common.Hash]common.Hash, len(candidates))
+	for _, entry := range candidates {
+		parents[entry.Hash] = entry.Replaces
+	}
+
+	depth := make(map[common.Hash]int, len(candidates))
+	for _, entry := range candidates {
+		for parent := entry.Replaces; parent != (common.Hash{}) && depth[entry.Hash] < len(candidates); parent = parents[parent] {
+			depth[entry.Hash]++
+		}
+	}
+
 	slices.SortFunc(candidates, func(a, b Entry) int {
+		if order := depth[a.Hash] - depth[b.Hash]; order != 0 {
+			return order
+		}
+
 		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
 			return order
 		}
@@ -355,13 +386,34 @@ func (p *Pending) attempts(ctx context.Context) ([]Entry, bool, error) {
 	return candidates, len(byHash) != 0, nil
 }
 
-func (p *Pending) settle(ctx context.Context, entries []Entry, hash common.Hash) bool {
-	if _, ok := p.w.c.journal.(JournalHistory); !ok {
+func (p *Pending) settle(ctx context.Context, entries []Entry, receipt *types.Receipt) error {
+	var hash common.Hash
+	if receipt != nil {
+		hash = receipt.TxHash
 		for _, entry := range entries {
-			if entry.Hash == hash && entry.Replaces != (common.Hash{}) {
-				// Preserve the complete replacement path in Open.
-				return true
+			if entry.Hash != hash {
+				continue
 			}
+
+			if _, ok := p.w.c.journal.(JournalHistory); !ok && entry.Replaces != (common.Hash{}) {
+				// Keep replacement ancestry in Open for legacy journals.
+				return nil
+			}
+
+			entry.State = EntryFinal
+
+			entry.Settlement = &Settlement{
+				BlockNumber: receipt.BlockNumber.Uint64(),
+				BlockHash:   receipt.BlockHash,
+				Status:      receipt.Status,
+				GasUsed:     receipt.GasUsed,
+				FinalizedAt: time.Now(),
+			}
+			if err := p.w.c.journal.Put(ctx, entry); err != nil {
+				return err
+			}
+
+			break
 		}
 	}
 
@@ -372,21 +424,11 @@ func (p *Pending) settle(ctx context.Context, entries []Entry, hash common.Hash)
 
 		entry.State = EntrySuperseded
 		if err := p.w.c.journal.Put(ctx, entry); err != nil {
-			return false
+			return err
 		}
 	}
 
-	for _, entry := range entries {
-		if entry.Hash != hash {
-			continue
-		}
-
-		entry.State = EntryFinal
-
-		return p.w.c.journal.Put(ctx, entry) == nil
-	}
-
-	return true
+	return nil
 }
 
 func (c *Client) confirmed(ctx context.Context, r *types.Receipt, o waitOptions) (bool, error) {
@@ -419,22 +461,33 @@ func (c *Client) confirmed(ctx context.Context, r *types.Receipt, o waitOptions)
 }
 
 func (p *Pending) minedRevert(ctx context.Context, tx *types.Transaction, r *types.Receipt) error {
-	msg := Call{
-		From:       p.entry.From,
-		To:         tx.To(),
-		Value:      tx.Value(),
-		Data:       tx.Data(),
-		Gas:        tx.Gas(),
-		AccessList: tx.AccessList(),
+	reverted := &RevertError{
+		TxHash: tx.Hash(),
 	}
-	_, err := p.w.c.Call(ctx, msg, AtBlock(r.BlockNumber.Uint64()))
-
-	var reverted *RevertError
-	if errors.As(err, &reverted) {
+	if !p.w.c.cfg.RevertTrace {
 		return reverted
 	}
 
-	return &RevertError{}
+	var trace json.RawMessage
+	if err := p.w.c.RPC().CallContext(ctx, &trace, "debug_traceTransaction", tx.Hash(), map[string]any{"tracer": "callTracer"}); err != nil {
+		reverted.Cause = err
+		return reverted
+	}
+
+	var result struct {
+		Error  string
+		Output hexutil.Bytes
+	}
+	if err := json.Unmarshal(trace, &result); err == nil && result.Error != "" && len(result.Output) != 0 {
+		reverted = p.w.c.decodeRevert(&RPCError{
+			Data: json.RawMessage(strconv.Quote(hexutil.Encode(result.Output))),
+		}, false)
+		reverted.TxHash = tx.Hash()
+	}
+
+	reverted.Trace = trace
+
+	return reverted
 }
 
 func sameCall(a, b *types.Transaction) bool {
@@ -676,34 +729,74 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 
 	unsigned := w.transaction(tx, to, tx.Gas, fees, original.Nonce())
 
-	signed, err := w.signTx(ctx, unsigned)
-	if err != nil {
+	build := func() (Entry, error) {
+		signed, err := w.signTx(ctx, unsigned)
+		if err != nil {
+			return Entry{}, err
+		}
+
+		entry, err := w.entry(signed, p.entry.Payload, p.entry.Key)
+		if err != nil {
+			return Entry{}, err
+		}
+
+		entry.Replaces = original.Hash()
+		entry.Cancellation = cancel || base.entry.Cancellation
+
+		return entry, nil
+	}
+
+	var entry Entry
+	if w.c.store != nil {
+		entry, err = w.c.store.Update(ctx, p.entry.From, func(account AccountStore) (Entry, error) {
+			entries, err := account.ByNonce(ctx, original.Nonce())
+			if err != nil {
+				return Entry{}, journalError(err)
+			}
+
+			var found bool
+
+			for _, attempt := range entries {
+				switch {
+				case attempt.State == EntryFinal || attempt.State == EntrySuperseded:
+					return Entry{}, ErrAlreadyMined
+				case attempt.Replaces == original.Hash():
+					return Entry{}, ErrNonceConflict
+				case attempt.Hash == original.Hash():
+					found = true
+				}
+			}
+
+			if !found {
+				return Entry{}, ErrNotFound
+			}
+
+			return build()
+		})
+	} else {
+		entry, err = build()
+		if err == nil {
+			err = w.persist(ctx, state, entry, true)
+		}
+	}
+
+	if entry.Hash == (common.Hash{}) {
 		return nil, err
 	}
 
-	entry, err := w.entry(signed, p.entry.Payload, p.entry.Key)
-	if err != nil {
-		return nil, err
-	}
-
-	entry.Replaces = original.Hash()
-	entry.Cancellation = cancel || base.entry.Cancellation
-
-	next := &Pending{
-		w:     w,
-		tx:    signed,
-		entry: entry,
-	}
-	if err = w.persist(ctx, state, entry, true); err == nil {
+	next, decodeErr := w.fromEntry(entry)
+	if err == nil && decodeErr == nil {
 		err = w.broadcast(ctx, next, o.all)
 	}
+
+	err = errors.Join(err, decodeErr)
 
 	next.err = err
 	if err == nil && w.c.hooks.OnReplace != nil {
 		w.c.hooks.OnReplace(TxInfo{
-			signed,
+			next.tx,
 			true,
-			signed.Hash(),
+			next.tx.Hash(),
 		})
 	}
 
@@ -762,4 +855,97 @@ func (r *Receipt) String() string {
 	}
 
 	return summary
+}
+
+// Attempt reports the stored submission state of a signed transaction.
+// Receipt describes the provider's current observation. Canonical reports
+// whether its block still belongs to the canonical chain. Finalized is set
+// when the caller requested UntilFinalized and the provider verified it.
+type Attempt struct {
+	Hash       common.Hash
+	Replaces   common.Hash
+	Submission EntryState
+	InMempool  bool
+	Receipt    *types.Receipt
+	Canonical  bool
+	Finalized  bool
+}
+
+// Inspect reads the stored attempts, receipts and mempool visibility without
+// signing or broadcasting. Absence from one provider is inconclusive.
+func (p *Pending) Inspect(ctx context.Context, opts ...WaitOption) ([]Attempt, error) {
+	if p == nil || p.tx == nil || p.w == nil || p.dry {
+		return nil, ErrMissingTransaction
+	}
+
+	c := p.w.c
+
+	ctx, done, err := c.activity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+
+	pending := p
+	if errors.Is(p.err, ErrCommitUnknown) {
+		pending, err = p.w.PendingByHash(ctx, p.entry.Nonce, p.entry.Hash)
+		if err != nil {
+			return nil, errors.Join(p.err, err)
+		}
+	}
+
+	entries, err := pending.candidates(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var policy waitOptions
+	for _, opt := range opts {
+		opt(&policy)
+	}
+
+	results := make([]Attempt, 0, len(entries))
+	for _, entry := range entries {
+		status := Attempt{
+			Hash:       entry.Hash,
+			Replaces:   entry.Replaces,
+			Submission: entry.State,
+		}
+
+		receipt, err := c.Receipt(ctx, entry.Hash)
+		switch {
+		case err == nil:
+			if receipt.BlockNumber == nil || receipt.TxHash != entry.Hash {
+				return nil, ErrInvalidRPCResponse
+			}
+
+			status.Receipt = receipt
+
+			status.Canonical, err = c.confirmed(ctx, receipt, waitOptions{
+				confirmations: 1,
+			})
+			if err == nil && status.Canonical && policy.finalized {
+				status.Finalized, err = c.confirmed(ctx, receipt, waitOptions{
+					finalized: true,
+				})
+			}
+		case errors.Is(err, ErrNotFound):
+			var info *TxInfo
+
+			info, err = c.Transaction(ctx, entry.Hash)
+			if err == nil {
+				status.InMempool = info.Pending
+			} else if errors.Is(err, ErrNotFound) {
+				err = nil
+			}
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		results = append(results, status)
+	}
+
+	return results, nil
 }

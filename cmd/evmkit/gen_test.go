@@ -1,10 +1,18 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/cmd/evmkit/testdata/registry"
+	"github.com/bpradana/evmkit/evmtest"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
 func TestGeneratorWritesStableBindingsAndDetectsStaleOutput(t *testing.T) {
@@ -30,7 +38,7 @@ func TestGeneratorWritesStableBindingsAndDetectsStaleOutput(t *testing.T) {
 	file := filepath.Join(dest, "bindings.go")
 
 	data, err := os.ReadFile(file)
-	if err != nil || !strings.Contains(string(data), "func (r *Reader) Get(") {
+	if err != nil || !strings.Contains(string(data), "func (r *Binding) Get(") {
 		t.Fatalf("generated = %q, %v", data, err)
 	}
 
@@ -202,5 +210,55 @@ func TestGenerateDirectoryCarriesNatSpecAndIndexedFilters(t *testing.T) {
 
 	if err := run(t.Context(), append(args, "--check")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGeneratorRegistryGolden(t *testing.T) {
+	dir := filepath.Join("testdata", "registry")
+
+	args := []string{"gen", "--abi", filepath.Join(dir, "Registry.json"), "--pkg", "registry", "--out", dir, "--check"}
+	if err := run(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGeneratorRegistryTypedRevert(t *testing.T) {
+	hash := crypto.Keccak256Hash([]byte("known document"))
+	selector := crypto.Keccak256([]byte("HashAlreadyRegistered(bytes32)"))[:4]
+	revertData := append(selector, hash[:]...)
+
+	rpc := new(evmtest.FakeRPC)
+	rpc.On("eth_chainId").Return("0x539")
+	rpc.On("eth_call").Return(common.BytesToHash([]byte{1}).Hex())
+	rpc.On("eth_call").Fail(evmtest.RPCFailure{
+		Code:    3,
+		Message: "execution reverted",
+		Data:    fmt.Sprintf("0x%x", revertData),
+	})
+
+	ctx := t.Context()
+
+	client, err := evmkit.Dial(ctx, "http://registry.invalid", evmkit.WithTransport(rpc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = client.Close()
+	})
+
+	binding := registry.New(client, common.HexToAddress("0x12"))
+
+	exists, err := binding.Exists(ctx, hash)
+	if err != nil || !exists {
+		t.Fatalf("exists = %t, %v", exists, err)
+	}
+
+	wallet := client.WithSigner(evmtest.New(t).Account("alice"))
+	pending, err := binding.Register(ctx, wallet, hash, evmkit.Key("document"))
+
+	var duplicate *registry.ErrHashAlreadyRegistered
+	if pending != nil || !errors.As(err, &duplicate) || duplicate.Hash != hash {
+		t.Fatalf("duplicate = %v, %v", pending, err)
 	}
 }

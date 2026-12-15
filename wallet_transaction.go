@@ -14,6 +14,18 @@ import (
 	"github.com/holiman/uint256"
 )
 
+func validateTx(tx Tx, deploy bool) error {
+	if !deploy && tx.To == (common.Address{}) {
+		return ErrMissingRecipient
+	}
+
+	if tx.Value != nil && (tx.Value.Sign() < 0 || tx.Value.BitLen() > 256) {
+		return ErrInvalidValue
+	}
+
+	return nil
+}
+
 func txCall(from common.Address, tx Tx, deploy bool) Call {
 	call := Call{
 		From:              from,
@@ -223,8 +235,8 @@ func (w *Wallet) gasLimit(ctx context.Context, tx Tx, call Call, o txOptions) (u
 
 // Simulate executes the transaction in pending state and estimates gas.
 func (w *Wallet) Simulate(ctx context.Context, tx Tx) (*SimResult, error) {
-	if tx.To == (common.Address{}) {
-		return nil, ErrMissingRecipient
+	if err := validateTx(tx, false); err != nil {
+		return nil, err
 	}
 
 	tx, err := w.typedFields(ctx, tx, txOptions{})
@@ -266,8 +278,8 @@ func (w *Wallet) simulate(ctx context.Context, call Call) ([]byte, error) {
 
 // EstimateCost estimates the transaction's maximum network fee, in wei.
 func (w *Wallet) EstimateCost(ctx context.Context, tx Tx) (*Cost, error) {
-	if tx.To == (common.Address{}) {
-		return nil, ErrMissingRecipient
+	if err := validateTx(tx, false); err != nil {
+		return nil, err
 	}
 
 	tx, err := w.typedFields(ctx, tx, txOptions{})
@@ -297,8 +309,9 @@ func (w *Wallet) EstimateCost(ctx context.Context, tx Tx) (*Cost, error) {
 func (w *Wallet) cost(ctx context.Context, tx *types.Transaction) (*Cost, error) {
 	execution := new(big.Int).Mul(new(big.Int).SetUint64(tx.Gas()), tx.GasFeeCap())
 
+	blob := new(big.Int)
 	if tx.Type() == types.BlobTxType {
-		execution.Add(execution, new(big.Int).Mul(new(big.Int).SetUint64(tx.BlobGas()), tx.BlobGasFeeCap()))
+		blob.Mul(new(big.Int).SetUint64(tx.BlobGas()), tx.BlobGasFeeCap())
 	}
 
 	l1, err := w.l1Fee(ctx, tx)
@@ -310,10 +323,13 @@ func (w *Wallet) cost(ctx context.Context, tx *types.Transaction) (*Cost, error)
 		execution.Sub(execution, l1) // ArbOS includes the L1 component in eth_estimateGas.
 	}
 
+	total := new(big.Int).Add(execution, l1)
+
 	return &Cost{
-		tx.Gas(),
-		execution,
-		l1,
-		new(big.Int).Add(execution, l1),
+		Gas:       tx.Gas(),
+		Execution: execution,
+		Blob:      blob,
+		L1:        l1,
+		Total:     total.Add(total, blob),
 	}, nil
 }

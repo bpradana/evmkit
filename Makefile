@@ -20,3 +20,4 @@ vet:
 
 gen-check:
 	$(GO) test ./cmd/evmkit -run 'Test(Generator|NativeGenerator)'
+	$(GO) test ./cmd/evmkit/testdata/registry

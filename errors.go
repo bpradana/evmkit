@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -77,6 +78,10 @@ const (
 	ErrInsufficientFunds = ErrorCode("insufficient funds")
 	// ErrKeyReused reports a different payload using an existing idempotency key.
 	ErrKeyReused = ErrorCode("idempotency key used for a different payload")
+	// ErrNonceConflict reports an attempt to reuse or skip a managed nonce.
+	ErrNonceConflict = ErrorCode("managed nonce conflict")
+	// ErrCommitUnknown reports that the store could not determine whether it committed.
+	ErrCommitUnknown = ErrorCode("transaction store commit outcome unknown")
 	// ErrNonceTooLow reports that the node has moved past a nonce.
 	ErrNonceTooLow = ErrorCode("nonce too low")
 	// ErrUnderpriced reports that a node rejected the offered fee.
@@ -89,6 +94,8 @@ const (
 	ErrReplaced = ErrorCode("transaction replaced")
 	// ErrAlreadyMined reports that a receipt already exists.
 	ErrAlreadyMined = ErrorCode("transaction already mined")
+	// ErrBroadcastAcknowledged reports that broadcasting succeeded but recording it failed.
+	ErrBroadcastAcknowledged = ErrorCode("broadcast acknowledged but not recorded")
 	// ErrBroadcastUnknown reports that a signed transaction may still land.
 	ErrBroadcastUnknown = ErrorCode("broadcast outcome unknown")
 	// ErrJournal reports a send journal failure.
@@ -288,6 +295,11 @@ var errorGuidance = map[ErrorCode]ErrorGuidance{
 		Retry:   "Retry only with the original payload.",
 		DocsURL: errorReference + "errkeyreused",
 	},
+	ErrNonceConflict: {
+		Hint:    "Inspect the managed nonce and pending attempts. Use SpeedUp or Cancel to replace a signed attempt.",
+		Retry:   "After resolving the nonce conflict.",
+		DocsURL: errorReference + "errnonceconflict",
+	},
 	ErrNonceTooLow: {
 		Hint:    "Reconcile the signed hash and pending nonce. Coordinate shared senders with nonce/redis. Give WalletPool a stable signer set.",
 		Retry:   "Look up the original outcome before signing again.",
@@ -317,6 +329,16 @@ var errorGuidance = map[ErrorCode]ErrorGuidance{
 		Hint:    "Read the existing receipt.",
 		Retry:   "Continue waiting for the existing transaction if more confirmations are needed.",
 		DocsURL: errorReference + "erralreadymined",
+	},
+	ErrCommitUnknown: {
+		Hint:    "Look up the original key or use the nonce and hash from CommitError. Do not create another operation.",
+		Retry:   "Retry the same logical operation after reconciliation.",
+		DocsURL: errorReference + "errcommitunknown",
+	},
+	ErrBroadcastAcknowledged: {
+		Hint:    "Wait on the signed attempt and restore store connectivity. The provider acknowledged it.",
+		Retry:   "Resume settlement tracking with the same attempt.",
+		DocsURL: errorReference + "errbroadcastacknowledged",
 	},
 	ErrBroadcastUnknown: {
 		Hint:    "Keep the operation ID and signed hash. Resume or rebroadcast the same signed transaction.",
@@ -353,6 +375,22 @@ var errorGuidance = map[ErrorCode]ErrorGuidance{
 // IsRetryable reports whether a transient RPC failure may succeed on retry.
 func IsRetryable(err error) bool {
 	return !errors.Is(err, ErrBroadcastUnknown) && (errors.Is(err, ErrUnavailable) || errors.Is(err, ErrRateLimited))
+}
+
+// TransactionError identifies a signed attempt when SendAndWait returns an
+// error. Cause preserves the submission or receipt error.
+type TransactionError struct {
+	Hash  common.Hash
+	Nonce uint64
+	Cause error
+}
+
+func (e *TransactionError) Error() string {
+	return fmt.Sprintf("transaction %s: %v", e.Hash, e.Cause)
+}
+
+func (e *TransactionError) Unwrap() error {
+	return e.Cause
 }
 
 // ConfigError contains all validation problems, in field order.
@@ -397,6 +435,8 @@ type RevertError struct {
 	Simulated bool
 	Trace     json.RawMessage
 	Custom    error
+	TxHash    common.Hash
+	Cause     error
 }
 
 // Error returns a readable reason when the node supplied revert data.
@@ -414,11 +454,16 @@ func (e *RevertError) Error() string {
 
 // Unwrap exposes both ErrReverted and an available typed custom error.
 func (e *RevertError) Unwrap() []error {
-	if e.Custom == nil {
-		return []error{ErrReverted}
+	causes := []error{ErrReverted}
+	if e.Custom != nil {
+		causes = append(causes, e.Custom)
 	}
 
-	return []error{ErrReverted, e.Custom}
+	if e.Cause != nil {
+		causes = append(causes, e.Cause)
+	}
+
+	return causes
 }
 
 // Common errors from OpenZeppelin contracts, Uniswap V3, and Permit2.

@@ -9,12 +9,7 @@ import (
 	"github.com/bpradana/evmkit/contract"
 {{end}})
 
-{{if not .Geth}}var (
-	_ ReaderAPI = (*Reader)(nil)
-	_ WriterAPI = (*Writer)(nil)
-)
-
-{{end}}func TestGeneratedBindingABI(t *testing.T) {
+func TestGeneratedBindingABI(t *testing.T) {
 {{if .Geth}}	spec, err := {{.Type}}MetaData.GetAbi()
 {{else}}	spec, err := contract.ParseABI(strings.NewReader(abiJSON))
 {{end}}	if err != nil {

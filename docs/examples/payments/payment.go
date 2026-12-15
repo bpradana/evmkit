@@ -18,12 +18,11 @@ func Submit(ctx context.Context, wallet *evmkit.Wallet, id string, recipient com
 		return nil, errors.New("payment ID is required")
 	}
 
-	pending := wallet.Send(ctx, evmkit.Tx{
+	pending, err := wallet.Send(ctx, evmkit.Tx{
 		To:    recipient,
 		Value: amount,
 	}, evmkit.Key(id))
-
-	if err := pending.Err(); err != nil {
+	if err != nil {
 		return pending, fmt.Errorf("submit payment %q: %w", id, err)
 	}
 

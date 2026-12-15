@@ -164,11 +164,11 @@ func (c *Chain) Account(name string) Account {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	p := c.client.WithSigner(treasury).Send(ctx, evmkit.Tx{
+	p, err := c.client.WithSigner(treasury).Send(ctx, evmkit.Tx{
 		To:    account.Address(),
 		Value: units.Ether("10000"),
 	}, evmkit.Key("evmtest-fund-"+name))
-	if err := p.Err(); err != nil {
+	if err != nil {
 		c.fail(err)
 	}
 
@@ -218,14 +218,24 @@ func (c *Chain) ForkFrom(parent common.Hash) {
 
 // Fault changes the outcome of the next matching RPC request.
 type Fault struct {
-	method string
-	after  bool
+	method    string
+	after     bool
+	rejection *RPCFailure
 }
 
 // DropNextBroadcast returns an unavailable response without submitting bytes.
 func DropNextBroadcast() Fault {
 	return Fault{
 		method: "eth_sendRawTransaction",
+	}
+}
+
+// RejectNextTransaction answers the next broadcast with the given JSON-RPC
+// error before passing any bytes to the simulated node.
+func RejectNextTransaction(failure RPCFailure) Fault {
+	return Fault{
+		method:    "eth_sendRawTransaction",
+		rejection: &failure,
 	}
 }
 

@@ -27,21 +27,22 @@ type GasConfig struct {
 // Config holds serializable client settings. Zero values use defaults unless
 // an explicit functional option or environment variable supplies that value.
 type Config struct {
-	ChainID       uint64        `json:"chain_id" yaml:"chain_id" env:"EVM_CHAIN_ID"`
-	RPC           []string      `json:"rpc" yaml:"rpc" env:"EVM_RPC"`
-	WebSocket     string        `json:"ws" yaml:"ws" env:"EVM_WS"`
-	Routing       string        `json:"routing" yaml:"routing" env:"EVM_ROUTING"`
-	Timeout       time.Duration `json:"timeout" yaml:"timeout" env:"EVM_TIMEOUT"`
-	MaxRetries    int           `json:"max_retries" yaml:"max_retries" env:"EVM_MAX_RETRIES"`
-	RateLimit     float64       `json:"rate_limit" yaml:"rate_limit" env:"EVM_RATE_LIMIT"`
-	Confirmations uint64        `json:"confirmations" yaml:"confirmations" env:"EVM_CONFIRMATIONS"`
-	Gas           GasConfig     `json:"gas" yaml:"gas"`
-	Simulate      *bool         `json:"simulate" yaml:"simulate" env:"EVM_SIMULATE"`
-	Journal       string        `json:"journal" yaml:"journal" env:"EVM_JOURNAL"`
-	Mode          string        `json:"mode" yaml:"mode" env:"EVM_MODE"`
-	RevertTrace   bool          `json:"revert_trace" yaml:"revert_trace" env:"EVM_REVERT_TRACE"`
-	AutoBatch     bool          `json:"auto_batch" yaml:"auto_batch" env:"EVM_AUTO_BATCH"`
-	ENSRPC        string        `json:"ens_rpc" yaml:"ens_rpc" env:"EVM_ENS_RPC"`
+	ChainID        uint64        `json:"chain_id" yaml:"chain_id" env:"EVM_CHAIN_ID"`
+	RPC            []string      `json:"rpc" yaml:"rpc" env:"EVM_RPC"`
+	WebSocket      string        `json:"ws" yaml:"ws" env:"EVM_WS"`
+	Routing        string        `json:"routing" yaml:"routing" env:"EVM_ROUTING"`
+	Timeout        time.Duration `json:"timeout" yaml:"timeout" env:"EVM_TIMEOUT"`
+	MaxRetries     int           `json:"max_retries" yaml:"max_retries" env:"EVM_MAX_RETRIES"`
+	RateLimit      float64       `json:"rate_limit" yaml:"rate_limit" env:"EVM_RATE_LIMIT"`
+	RPCConcurrency int           `json:"rpc_concurrency" yaml:"rpc_concurrency"`
+	Confirmations  uint64        `json:"confirmations" yaml:"confirmations" env:"EVM_CONFIRMATIONS"`
+	Gas            GasConfig     `json:"gas" yaml:"gas"`
+	Simulate       *bool         `json:"simulate" yaml:"simulate" env:"EVM_SIMULATE"`
+	Journal        string        `json:"journal" yaml:"journal" env:"EVM_JOURNAL"`
+	Mode           string        `json:"mode" yaml:"mode" env:"EVM_MODE"`
+	RevertTrace    bool          `json:"revert_trace" yaml:"revert_trace" env:"EVM_REVERT_TRACE"`
+	AutoBatch      bool          `json:"auto_batch" yaml:"auto_batch" env:"EVM_AUTO_BATCH"`
+	ENSRPC         string        `json:"ens_rpc" yaml:"ens_rpc" env:"EVM_ENS_RPC"`
 }
 
 // String summarizes the config with URL credentials, paths and query strings removed.
@@ -90,6 +91,7 @@ type settings struct {
 	gas       GasStrategy
 	nonce     NonceManager
 	journal   Journal
+	store     Store
 	cache     Cache
 	ens       *Client
 	outer     []Middleware
@@ -166,6 +168,13 @@ func WithRetry(n int, b Backoff) Option {
 func WithRateLimit(r float64) Option {
 	return func(s *settings) {
 		s.RateLimit = r
+	}
+}
+
+// WithRPCConcurrency bounds simultaneous routed RPC attempts per client.
+func WithRPCConcurrency(n int) Option {
+	return func(s *settings) {
+		s.RPCConcurrency = n
 	}
 }
 
@@ -265,16 +274,29 @@ func WithGasStrategy(g GasStrategy) Option {
 }
 
 // WithNonceManager replaces local nonce allocation.
+//
+// WithStore provides coordinated nonce and transaction persistence.
 func WithNonceManager(m NonceManager) Option {
 	return func(s *settings) {
 		s.nonce = m
 	}
 }
 
-// WithJournal installs a transaction journal.
+// WithJournal installs a legacy transaction journal.
+//
+// Use WithStore with an atomic transaction store for new deployments.
 func WithJournal(j Journal) Option {
 	return func(s *settings) {
 		s.journal = j
+		s.Journal = "custom"
+	}
+}
+
+// WithStore supplies an atomic transaction store. The caller owns its
+// database or other connections. Use WithStore on its own for transaction storage.
+func WithStore(store Store) Option {
+	return func(s *settings) {
+		s.store = store
 		s.Journal = "custom"
 	}
 }
@@ -350,9 +372,13 @@ func Quorum(n int) Option {
 	}
 }
 
-// Dial connects to one RPC URL with optional overrides.
+// Dial connects to endpoint. WithRPC adds fallback providers in preference order.
 func Dial(ctx context.Context, endpoint string, opts ...Option) (*Client, error) {
-	return New(ctx, append([]Option{WithRPC(endpoint)}, opts...)...)
+	configure := func(s *settings) {
+		s.RPC = append([]string{endpoint}, s.RPC...)
+	}
+
+	return New(ctx, append(append([]Option(nil), opts...), configure)...)
 }
 
 // New creates a client from functional options.
@@ -449,6 +475,16 @@ func newConfigured(ctx context.Context, cfg Config, env bool, opts []Option) (*C
 	presetConfirmations := s.Confirmations == math.MaxUint64
 	if presetConfirmations {
 		s.Confirmations = max(1, s.chain.Confirmations)
+	}
+
+	if s.store != nil && (s.journal != nil || s.nonce != nil) {
+		return nil, &ConfigError{
+			Problems: []string{"WithStore cannot be combined with WithJournal or WithNonceManager"},
+		}
+	}
+
+	if s.RPCConcurrency == 0 {
+		s.RPCConcurrency = 64
 	}
 
 	if err := s.validate(envErrors); err != nil {
@@ -570,9 +606,10 @@ func (s settings) validate(e *ConfigError) error {
 	check(s.Timeout > 0, "timeout: must be positive")
 	check(s.MaxRetries >= 0, "max_retries: must be nonnegative")
 	check(s.RateLimit >= 0 && !math.IsInf(s.RateLimit, 0) && !math.IsNaN(s.RateLimit), "rate_limit: must be finite and nonnegative")
+	check(s.RPCConcurrency > 0, "rpc_concurrency: must be positive")
 	check(s.Confirmations >= 1, "confirmations: must be >= 1")
 	check(s.Mode == "live" || s.Mode == "read_only" || s.Mode == "dry_run", "mode: expected live, read_only, or dry_run")
-	check(s.Journal == "memory" || s.journal != nil, "journal: configure durable stores with WithJournal")
+	check(s.Journal == "memory" || s.journal != nil || s.store != nil, "journal: configure durable stores with WithStore or WithJournal")
 	check(s.Gas.Strategy == "auto" || s.gas != nil, "gas.strategy: configure a custom strategy with WithGasStrategy")
 
 	if s.Gas.MaxFee != "" {

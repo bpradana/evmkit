@@ -2,7 +2,7 @@
 
 ## Install and choose a network
 
-Use Go 1.25 or newer. In your application’s module, run `go get github.com/bpradana/evmkit@latest`. Set an RPC endpoint for the network you intend to query. Ethereum and Ethereum Sepolia are separate networks with different chain IDs and balances.
+Use Go 1.26 or newer. In your application’s module, run `go get github.com/bpradana/evmkit@latest`. Set an RPC endpoint for the network you intend to query. Ethereum and Ethereum Sepolia are separate networks with different chain IDs and balances.
 
 Use `Dial(ctx, url)` to learn the chain ID from a reachable endpoint. Pass `WithChain(chains.Ethereum())`, `WithChain(chains.Sepolia())`, or another preset when the application expects a particular network. A mismatch returns `ErrWrongChain`. [Configuration and presets](configuration.md)
 

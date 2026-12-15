@@ -11,7 +11,7 @@
 {{end}}{{- end}}
 
 {{define "signature" -}}
-{{.Name}}(ctx context.Context{{template "params" .Params}}{{if .ReadOnly}}, at ...evmkit.BlockRef) ({{.ReturnType}}, error){{else}}{{if .Payable}}, value *big.Int{{end}}, opts ...evmkit.TxOption) *evmkit.Pending{{end}}
+{{.Name}}(ctx context.Context{{if not .ReadOnly}}, wallet *evmkit.Wallet{{end}}{{template "params" .Params}}{{if .ReadOnly}}, at ...evmkit.BlockRef) ({{.ReturnType}}, error){{else}}{{if .Payable}}, value *big.Int{{end}}, opts ...evmkit.TxOption) (*evmkit.Pending, error){{end}}
 {{- end}}
 
 {{define "method"}}
@@ -22,16 +22,16 @@ type {{.ReturnType}} struct {
 {{end}}// {{.Name}} calls {{.Signature}}.
 {{if .Comment}}// {{.Comment}}
 {{end -}}
-{{if .ReadOnly}}func (r *Reader) {{template "signature" .}} {
+{{if .ReadOnly}}func (r *Binding) {{template "signature" .}} {
 	var block evmkit.BlockRef = evmkit.Latest
 	if len(at) > 0 {
 		block = at[0]
 	}
 	return contract.CallAt[{{.ReturnType}}](ctx, r.c, block, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}...)
 }
-{{else}}func (w *Writer) {{template "signature" .}} {
-{{if .Payable}}	return contract.WriteValue(ctx, w.c, w.w, value, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}, opts...)
-{{else}}	return contract.Write(ctx, w.c, w.w, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}, opts...)
+{{else}}func (r *Binding) {{template "signature" .}} {
+{{if .Payable}}	return contract.WriteValue(ctx, r.c, wallet, value, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}, opts...)
+{{else}}	return contract.Write(ctx, r.c, wallet, {{printf "%q" .ABIName}}, {{template "arguments" .Params}}, opts...)
 {{end}}}
 {{end}}{{end}}
 
@@ -41,12 +41,24 @@ type {{.Name}}Event struct {
 {{template "fields" .Fields}}}
 
 // {{.Events}} filters {{.Signature}} by indexed topic alternatives.
-func (r *Reader) {{.Events}}(ctx context.Context, topics ...[]common.Hash) (*contract.EventStream[{{.Name}}Event], error) {
+func (r *Binding) {{.Events}}(ctx context.Context, topics ...[]common.Hash) (*contract.EventStream[{{.Name}}Event], error) {
 	return contract.Events[{{.Name}}Event](ctx, r.c, {{printf "%q" .ABIName}}, topics...)
+}
+
+// {{.Watch}} follows the event from an inclusive block number.
+func (r *Binding) {{.Watch}}(ctx context.Context, from uint64, topics ...[]common.Hash) iter.Seq2[contract.Event[{{.Name}}Event], error] {
+	stream, err := r.{{.Events}}(ctx, topics...)
+	if err != nil {
+		return func(yield func(contract.Event[{{.Name}}Event], error) bool) {
+			yield(contract.Event[{{.Name}}Event]{}, err)
+		}
+	}
+
+	return stream.From(from).Watch()
 }
 {{if .Indexed}}
 // {{.Filtered}} filters {{.Signature}} with typed indexed values.
-func (r *Reader) {{.Filtered}}(ctx context.Context{{range .Indexed}}, {{.Name}} []{{.Type}}{{end}}) (*contract.EventStream[{{.Name}}Event], error) {
+func (r *Binding) {{.Filtered}}(ctx context.Context{{range .Indexed}}, {{.Name}} []{{.Type}}{{end}}) (*contract.EventStream[{{.Name}}Event], error) {
 {{range .Indexed}}	topicsFor{{.Name}}, err := contract.IndexedTopics({{.Name}})
 	if err != nil {
 		return nil, err
@@ -70,11 +82,11 @@ func (*{{.Name}}) Error() string {
 
 {{define "deploy"}}
 // Deploy sends the constructor transaction and derives its address.
-func Deploy(ctx context.Context, wallet *evmkit.Wallet{{template "params" .Params}}, opts ...evmkit.TxOption) (*Writer, *evmkit.Pending, error) {
+func Deploy(ctx context.Context, wallet *evmkit.Wallet{{template "params" .Params}}, opts ...evmkit.TxOption) (*Binding, *evmkit.Pending, error) {
 	pending, err := contract.Deploy(ctx, wallet, abiJSON, {{printf "%q" .Bytecode}}, {{template "arguments" .Params}}, opts...)
 	if err != nil {
 		return nil, pending, err
 	}
-	return New(wallet.Client(), crypto.CreateAddress(wallet.Address(), pending.Nonce())).WithWallet(wallet), pending, nil
+	return New(wallet.Client(), crypto.CreateAddress(wallet.Address(), pending.Nonce())), pending, nil
 }
 {{end}}

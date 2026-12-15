@@ -2,7 +2,7 @@
 
 ## Install
 
-With Go 1.25 or newer, install the executable from any directory.
+With Go 1.26 or newer, install the executable from any directory.
 
 ```sh
 go install github.com/bpradana/evmkit/cmd/evmkit@latest
@@ -50,24 +50,22 @@ evmkit tx --rpc "$EVM_RPC" --abi ./out/Vault.sol/Vault.json "$TX_HASH"
 
 The output includes the sender, recipient, nonce, value in wei, and pending status. For a mined transaction it includes the receipt. Use `--abi` to decode the method and arguments when calldata contains a matching selector. Add `--trace` when the provider supports `debug_traceTransaction`. Pass flags before or after the hash.
 
-## Inspect or repair a Redis journal
+## Inspect or repair a transaction store
+
+Set `EVM_JOURNAL` to the PostgreSQL or Redis URL. The CLI expects an already
+migrated PostgreSQL store. For Redis, set the same prefix as the application.
+Keep credentials in the environment.
 
 ```sh
-export EVM_JOURNAL=redis://127.0.0.1:6379/0
-
-evmkit journal ls \
-  --chain-id 84532 --prefix evmkit --from "$SENDER"
+evmkit journal ls --chain-id 84532 --from "$SENDER"
+evmkit journal repair --chain-id 84532 --from "$SENDER" --rpc "$EVM_RPC"
 ```
 
-`ls` only prints hashes, nonces, and state for open entries. Check the chain ID, prefix, and sender before running a repair.
-
-```sh
-evmkit journal repair \
-  --chain-id 84532 --prefix evmkit --rpc "$EVM_RPC" --key-env PRIVATE_KEY
-```
-
-`repair` can broadcast stored transactions and submit self-transfers to fill nonce gaps. The selected key must match the account you intend to repair. For SQL journals, call `Wallet.Repair(ctx)` with your application’s configured store. [Journal recovery](journals.md#recover-after-an-interruption)
-
+The list shows hashes, nonces and submission states for unresolved attempts.
+The repair preview queries the sender and prints a recovery plan without a
+signer. Add `--execute` and load the selected signer's key using `--key-env`
+to rebroadcast stored signed transactions. Add `--fill-gaps` with `--execute`
+to authorize gas-consuming self-transfers. [Transaction recovery](recovery.md)
 
 ## Inspect state and encode calldata
 
@@ -93,7 +91,7 @@ Directory generation searches for JSON artifacts with ABI arrays and derives one
 For reproducible generation, place this directive in the package that owns the bindings and pin the CLI module version your project uses.
 
 ```go
-//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.3.1 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
+//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.4.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
 ```
 
 Native bindings include method NatSpec notices when the artifact provides them. Events with indexed fields also have a typed `FilteredEvents` method. Pass a slice of accepted values for each field, or nil for a wildcard.

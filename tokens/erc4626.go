@@ -34,10 +34,10 @@ type ERC4626Reader struct {
 	vault *contract.Contract
 }
 
-// ERC4626 binds a tokenized vault at the given address.
-func ERC4626(c *evmkit.Client, address common.Address) *ERC4626Reader {
+// NewERC4626 binds a tokenized vault at the given address.
+func NewERC4626(c *evmkit.Client, address common.Address) *ERC4626Reader {
 	return &ERC4626Reader{
-		ERC20Reader: ERC20(c, address),
+		ERC20Reader: NewERC20(c, address),
 		vault:       contract.MustFromABI(c, address, erc4626ABI),
 	}
 }
@@ -214,28 +214,28 @@ func (w *ERC4626Writer) Shares() *ERC20Writer {
 }
 
 // Deposit transfers raw underlying assets from the signer and mints shares to the receiver.
-func (w *ERC4626Writer) Deposit(ctx context.Context, assets *big.Int, receiver common.Address, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC4626Writer) Deposit(ctx context.Context, assets *big.Int, receiver common.Address, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.writeAmount(ctx, "deposit", assets, []any{assets, receiver}, opts)
 }
 
 // Mint mints an exact quantity of raw shares to the receiver using the signer's assets.
-func (w *ERC4626Writer) Mint(ctx context.Context, shares *big.Int, receiver common.Address, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC4626Writer) Mint(ctx context.Context, shares *big.Int, receiver common.Address, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.writeAmount(ctx, "mint", shares, []any{shares, receiver}, opts)
 }
 
 // Withdraw burns the owner's shares to send an exact quantity of raw assets to the receiver.
-func (w *ERC4626Writer) Withdraw(ctx context.Context, assets *big.Int, receiver, owner common.Address, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC4626Writer) Withdraw(ctx context.Context, assets *big.Int, receiver, owner common.Address, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.writeAmount(ctx, "withdraw", assets, []any{assets, receiver, owner}, opts)
 }
 
 // Redeem burns an exact quantity of the owner's raw shares and sends assets to the receiver.
-func (w *ERC4626Writer) Redeem(ctx context.Context, shares *big.Int, receiver, owner common.Address, opts ...evmkit.TxOption) *evmkit.Pending {
+func (w *ERC4626Writer) Redeem(ctx context.Context, shares *big.Int, receiver, owner common.Address, opts ...evmkit.TxOption) (*evmkit.Pending, error) {
 	return w.writeAmount(ctx, "redeem", shares, []any{shares, receiver, owner}, opts)
 }
 
-func (w *ERC4626Writer) writeAmount(ctx context.Context, method string, amount *big.Int, args []any, opts []evmkit.TxOption) *evmkit.Pending {
+func (w *ERC4626Writer) writeAmount(ctx context.Context, method string, amount *big.Int, args []any, opts []evmkit.TxOption) (*evmkit.Pending, error) {
 	if err := checkAmount(amount); err != nil {
-		return evmkit.Failed(err)
+		return nil, err
 	}
 
 	return contract.Write(ctx, w.vault, w.wallet, method, args, opts...)
