@@ -113,7 +113,7 @@ func runDev(ctx context.Context, out, stderr io.Writer, opts devOptions, forkBlo
 	}()
 
 	deploy := exec.CommandContext(ctx, forge, "script", opts.script,
-		"--rpc-url", rpc, "--broadcast", "--private-key", fmt.Sprintf("%064x", key.D))
+		"--rpc-url", rpc, "--broadcast", "--private-key", fmt.Sprintf("%x", crypto.FromECDSA(key)))
 
 	deploy.Env = append(os.Environ(), "FOUNDRY_BROADCAST="+broadcast)
 	deploy.Stdout, deploy.Stderr = stderr, stderr
