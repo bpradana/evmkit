@@ -6,6 +6,8 @@ import (
 {{if .UsesContext}}	"context"
 {{end}}{{if .UsesBigInt}}	"math/big"
 {{end}}{{if .Events}}	"iter"
+{{end}}{{if .Indexer}}	"strings"
+	"github.com/bpradana/evmkit/indexer"
 {{end}}{{if .Deployment}}	"github.com/ethereum/go-ethereum/crypto"
 {{end}}	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/contract"
@@ -35,3 +37,23 @@ func (r *Binding) Address() common.Address {
 }
 
 {{range .Methods}}{{template "method" .}}{{end}}{{range .Events}}{{template "event" .}}{{end}}{{range .Errors}}{{template "error" .}}{{end}}{{with .Deployment}}{{template "deploy" .}}{{end}}
+{{if .Indexer}}
+var indexABI, indexABIErr = contract.ParseABI(strings.NewReader(abiJSON))
+
+// Index constructs an indexer source for a single deployment.
+func Index[T any](address common.Address, startBlock uint64, subscriptions ...indexer.Subscription[T]) indexer.Source[T] {
+	return indexer.Contract(indexer.Deployment{
+		Address: address,
+		StartBlock: startBlock,
+	}, subscriptions...)
+}
+
+// IndexMany constructs indexer sources for multiple deployments.
+func IndexMany[T any](deployments []indexer.Deployment, subscriptions ...indexer.Subscription[T]) []indexer.Source[T] {
+	sources := make([]indexer.Source[T], len(deployments))
+	for i, deployment := range deployments {
+		sources[i] = indexer.Contract(deployment, subscriptions...)
+	}
+	return sources
+}
+{{range .Events}}{{template "indexEvent" .}}{{end}}{{end}}

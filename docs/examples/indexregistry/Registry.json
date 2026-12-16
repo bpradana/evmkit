@@ -1,0 +1,4 @@
+[
+  {"type":"event","name":"HashRegistered","anonymous":false,"inputs":[{"name":"hash","type":"bytes32","indexed":true}]},
+  {"type":"event","name":"HashRevoked","anonymous":false,"inputs":[{"name":"hash","type":"bytes32","indexed":true}]}
+]

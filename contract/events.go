@@ -11,6 +11,7 @@ import (
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 // EventStream decodes logs from an ABI event into T.
@@ -129,12 +130,7 @@ func (s *EventStream[T]) decode(logs iter.Seq2[evmkit.Log, error]) iter.Seq2[Eve
 			}
 
 			if err == nil {
-				var values []any
-
-				values, err = eventValues(s.event, l)
-				if err == nil {
-					err = assignStruct(reflect.ValueOf(&result.Value).Elem(), s.event.Inputs, values)
-				}
+				result, err = DecodeEvent[T](s.event, l.Log)
 			}
 
 			if !yield(result, err) || err != nil {
@@ -142,6 +138,27 @@ func (s *EventStream[T]) decode(logs iter.Seq2[evmkit.Log, error]) iter.Seq2[Eve
 			}
 		}
 	}
+}
+
+// DecodeEvent decodes an ABI event into a struct and preserves its raw log.
+func DecodeEvent[T any](event abi.Event, raw types.Log) (Event[T], error) {
+	result := Event[T]{
+		Raw: evmkit.Log{
+			Log: raw,
+		},
+	}
+	if reflect.TypeFor[T]().Kind() != reflect.Struct {
+		return result, fmt.Errorf("contract: event target must be a struct")
+	}
+
+	values, err := eventValues(event, result.Raw)
+	if err != nil {
+		return result, err
+	}
+
+	err = assignStruct(reflect.ValueOf(&result.Value).Elem(), event.Inputs, values)
+
+	return result, err
 }
 
 func eventValues(event abi.Event, log evmkit.Log) ([]any, error) {

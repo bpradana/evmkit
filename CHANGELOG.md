@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.0
+
+- Embed a typed EVM event indexer with atomic checkpoints, live and historical synchronization, bounded optimistic rollback, discovery, and replay.
+- Support PostgreSQL and MySQL with database/sql, Bun, and GORM. Add native pgx support for PostgreSQL.
+- Add typed indexer bindings, read-only CLI diagnostics, and runnable projection examples.
+- Move the pending balance lookup outside transaction-store locks while keeping nonce allocation and signed persistence atomic.
+- Compare evmkit and Ponder using the same Ethereum mainnet USDC logs.
+
+[Indexer guide](https://github.com/bpradana/evmkit/blob/v0.6.0/docs/indexer.md) · [Mainnet benchmark](https://github.com/bpradana/evmkit/blob/v0.6.0/docs/why-evmkit.md#ethereum-mainnet-indexer-benchmark)
+
 ## v0.5.0
 
 - Support atomic transaction preparation and recovery on MySQL 8.4 with InnoDB. Existing MySQL journal entries survive migration.

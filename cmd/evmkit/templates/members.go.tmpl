@@ -90,3 +90,46 @@ func Deploy(ctx context.Context, wallet *evmkit.Wallet{{template "params" .Param
 	return New(wallet.Client(), crypto.CreateAddress(wallet.Address(), pending.Nonce())), pending, nil
 }
 {{end}}
+
+{{define "indexEvent"}}
+{{if .FilterFields}}// {{.Name}}Filter specifies alternatives for indexed parameters.
+type {{.Name}}Filter struct {
+{{template "fields" .FilterFields}}}
+
+{{end}}// On{{.Name}} registers a typed handler for {{.Signature}}.
+func On{{.Name}}[T any](handler indexer.Handler[T, {{.Name}}Event]{{if .FilterFields}}, filter ...{{.Name}}Filter{{end}}) indexer.Subscription[T] {
+	if indexABIErr != nil {
+		return indexer.InvalidSubscription[T](indexABIErr)
+	}
+	event := indexABI.Events[{{printf "%q" .ABIName}}]
+{{if .FilterFields}}	if len(filter) > 1 {
+		return indexer.InvalidSubscription[T](indexer.ErrFilterCount)
+	}
+	if len(filter) == 1 {
+{{range .FilterFields}}		topic{{.Name}}, err := contract.IndexedTopics(filter[0].{{.Name}})
+		if err != nil {
+			return indexer.InvalidSubscription[T](err)
+		}
+
+{{end}}		return indexer.On(event, handler{{range .FilterFields}}, topic{{.Name}}{{end}})
+	}
+
+{{end}}	return indexer.On(event, handler)
+}
+// Rollback{{.Name}} attaches an inverse handler for optimistic indexing.
+func Rollback{{.Name}}[T any](subscription indexer.Subscription[T], handler indexer.Handler[T, {{.Name}}Event]) indexer.Subscription[T] {
+	if indexABIErr != nil {
+		return indexer.InvalidSubscription[T](indexABIErr)
+	}
+
+	return indexer.WithRollback(subscription, indexABI.Events[{{printf "%q" .ABIName}}], handler)
+}
+// Discover{{.Name}} uses an application-supplied extractor to register new deployments.
+func Discover{{.Name}}[T any](source indexer.Source[T], address func(contract.Event[{{.Name}}Event]) (common.Address, error), subscriptions ...indexer.Subscription[T]) indexer.Source[T] {
+	if indexABIErr != nil {
+		return indexer.InvalidSource[T](indexABIErr)
+	}
+
+	return indexer.WithDiscovery(source, indexABI.Events[{{printf "%q" .ABIName}}], address, subscriptions...)
+}
+{{end}}

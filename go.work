@@ -4,17 +4,13 @@ use (
 	.
 	./cmd/evmkit
 	./cmd/evmkit-vet
+	./indexer/orm
 	./journal/sql
 	./signer
 )
 
+// Keep workspace builds independent of the published tags during release preparation.
 replace (
-	// Resolve requirements for the next coordinated release to the local checkout.
-	github.com/bpradana/evmkit v0.2.0 => .
-	github.com/bpradana/evmkit v0.3.0 => .
-	github.com/bpradana/evmkit v0.3.1 => .
-	github.com/bpradana/evmkit v0.4.0 => .
-	github.com/bpradana/evmkit v0.5.0 => .
+	github.com/bpradana/evmkit v0.6.0 => .
+	github.com/bpradana/evmkit/journal/sql v0.6.0 => ./journal/sql
 )
-
-replace github.com/bpradana/evmkit/journal/sql v0.5.0 => ./journal/sql

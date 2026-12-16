@@ -1,0 +1,11 @@
+{
+  "name": "evmkit-ponder-comparison",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.27",
+    "pg": "8.23.1",
+    "ponder": "0.18.10",
+    "viem": "2.58.13"
+  }
+}

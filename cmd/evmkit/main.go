@@ -39,7 +39,7 @@ func newRootCommand() *cobra.Command {
 		},
 	}
 
-	root.AddCommand(newInitCommand(), newDevCommand(), newGenCommand(), newDoctorCommand(), newTxCommand(), newJournalCommand(), newBalanceCommand(), newCallCommand(), newABICommand(), newSelectorCommand(), newNonceCommand(), newStorageCommand(), newReceiptCommand(), newSendCommand())
+	root.AddCommand(newInitCommand(), newDevCommand(), newGenCommand(), newDoctorCommand(), newTxCommand(), newJournalCommand(), newIndexerCommand(), newBalanceCommand(), newCallCommand(), newABICommand(), newSelectorCommand(), newNonceCommand(), newStorageCommand(), newReceiptCommand(), newSendCommand())
 
 	return root
 }

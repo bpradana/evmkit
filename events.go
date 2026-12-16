@@ -136,7 +136,7 @@ func (s *LogStream) scan(ctx context.Context, from, to, size uint64, yield func(
 
 		logs, err := s.c.FilterLogs(ctx, query)
 		if err != nil {
-			if size > 1 && pageLimit(err) {
+			if size > 1 && ctx.Err() == nil && (pageLimit(err) || errors.Is(err, context.DeadlineExceeded)) {
 				size = max(1, size/2)
 				continue
 			}
@@ -192,7 +192,7 @@ func pageLimit(err error) bool {
 		message = strings.ToLower(rpcErr.Message)
 	}
 
-	return strings.Contains(message, "too many results") || strings.Contains(message, "query returned more") || strings.Contains(message, "block range") || strings.Contains(message, "response size")
+	return strings.Contains(message, "too many results") || strings.Contains(message, "query returned more") || strings.Contains(message, "block range") || strings.Contains(message, "response size") || strings.Contains(message, "response exceeds")
 }
 
 type watchedBlock struct {
@@ -650,4 +650,39 @@ func (c *Client) SubscribeFilterLogs(ctx context.Context, q ethereum.FilterQuery
 
 		return nil
 	}), nil
+}
+
+// HeadChanges yields wake-up hints immediately and after new-head notifications
+// or the polling interval. Read canonical state after each hint. Iteration owns
+// the subscription and closes it when the caller stops or the context ends.
+func (c *Client) HeadChanges(ctx context.Context, interval time.Duration) iter.Seq2[struct{}, error] {
+	return func(yield func(struct{}, error) bool) {
+		ctx, done, err := c.activity(ctx)
+		if err != nil {
+			yield(struct{}{}, err)
+			return
+		}
+		defer done()
+
+		if interval <= 0 {
+			interval = time.Second
+		}
+
+		feed := c.newHeadFeed(ctx)
+		defer feed.close()
+
+		for ctx.Err() == nil {
+			if !yield(struct{}{}, nil) {
+				return
+			}
+
+			if !feed.wait(ctx, interval, c) {
+				break
+			}
+		}
+
+		if err := ctx.Err(); err != nil {
+			yield(struct{}{}, err)
+		}
+	}
 }

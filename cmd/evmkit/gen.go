@@ -46,6 +46,7 @@ type genOptions struct {
 	check   bool
 	watch   bool
 	geth    bool
+	indexer bool
 }
 
 func newGenCommand() *cobra.Command {
@@ -71,11 +72,16 @@ func newGenCommand() *cobra.Command {
 	flags.BoolVar(&opts.check, "check", false, "Report stale generated code without writing")
 	flags.BoolVar(&opts.watch, "watch", false, "Regenerate when the input changes")
 	flags.BoolVar(&opts.geth, "geth", false, "Generate standard go-ethereum bindings")
+	flags.BoolVar(&opts.indexer, "indexer", false, "Generate typed indexer event subscriptions")
 
 	return cmd
 }
 
 func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
+	if opts.geth && opts.indexer {
+		return errors.New("gen: --indexer requires native bindings")
+	}
+
 	if opts.address != "" && (opts.input != "" || opts.dir != "" || opts.watch) {
 		return errors.New("gen: --address cannot be combined with --abi, --dir, or --watch")
 	}
@@ -128,7 +134,7 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 		if opts.geth {
 			result, err = abigen.Bind([]string{opts.name}, []string{spec}, []string{bin}, nil, opts.pkg, nil, nil)
 		} else {
-			result, err = nativeBindingWithDocs(opts.pkg, spec, bin, artifactDocs(src))
+			result, err = nativeBindingWithIndexer(opts.pkg, spec, bin, artifactDocs(src), opts.indexer)
 		}
 
 		if err != nil {

@@ -100,6 +100,15 @@ func TestSendPayment(t *testing.T) {
 
 The [payments example](docs/examples/payments/payment_test.go) also tests recovery after a provider accepts the payment but loses the response. [Compare the same write in ethclient, abigen, and evmkit](docs/why-evmkit.md).
 
+## Embed a contract event indexer
+
+Generate typed subscriptions with `evmkit gen --indexer`, register your
+deployments, and call `Run` or `Sync`. Handlers receive your native database
+transaction, so application writes and block checkpoints commit together.
+The indexer supports PostgreSQL and MySQL, with optional Bun, GORM and pgx
+adapters. [Indexer quickstart and examples](docs/indexer.md#quickstart) ·
+[Mainnet comparison with Ponder](docs/why-evmkit.md#ethereum-mainnet-indexer-benchmark)
+
 ## Use a durable store
 
 For a production sender, run the SQL adapter migration and pass the resulting

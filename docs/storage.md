@@ -28,8 +28,7 @@ The same wallet calls work with either store. With PostgreSQL, replicas using
 the same chain, signer, database, and schema share a sender row lock. Inside
 that lock, the store checks the operation key, chooses a nonce, signs and
 commits the attempt. It releases the lock before RPC broadcast. A signer must
-return signed bytes and must never broadcast or reenter the store. Slow signers
-hold the account lock longer, and timeouts should be sized accordingly.
+return signed bytes and must never broadcast or reenter the store.
 
 If the connection drops during commit, recover by the original key or by the
 nonce and hash in `*evmkit.CommitError`. A keyed retry uses the same payload and
@@ -66,6 +65,28 @@ lock. All processes that share the signer must use the same database. Recover
 uncertain commits on the primary by the original key, or by the nonce and
 hash from `*evmkit.CommitError`. MariaDB and MySQL versions older than 8.4
 are outside the tested support scope.
+
+## Sender contention
+
+For a new `Send` or `Prepare`, evmkit reads the pending balance and pending
+nonce before acquiring the PostgreSQL or MySQL row lock. It ordinarily runs
+simulation and estimates gas and execution fees before the lock as well.
+During locked preparation it compares the balance snapshot with the transfer
+value plus the estimated maximum network fee, including any L1 data fee. It
+then signs and persists the attempt. The balance snapshot is advisory. Funds
+can change between the lookup and broadcast, and the node may reject the
+transaction.
+
+Self-sponsored EIP-7702 delegation depends on the allocated nonce, so its
+simulation and fee estimation run under the lock. Nonce checks also run under
+the lock when reconciling a prior self-sponsored authorization, accepting a
+new raw transaction, or filling a nonce gap.
+
+RPC and remote signing latency during preparation increase the time other
+replicas wait to prepare transactions for the same chain and sender. Within
+one client, a separate sender lock also covers normal preflight and broadcast.
+Set deadlines and measure contention under the expected workload when sizing
+throughput for a shared signer. [Measured sender contention](verification.md#sender-lock-contention-under-rpc-latency)
 
 ## SQLite
 

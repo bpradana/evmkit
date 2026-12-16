@@ -148,6 +148,7 @@ func mysqlJournalConfig(raw string) (*mysql.Config, error) {
 	config.Net = "tcp"
 	config.Addr = net.JoinHostPort(u.Hostname(), port)
 	config.DBName = database
+	config.ParseTime = true
 
 	config.TLSConfig = "true"
 	if query.Has("tls") {

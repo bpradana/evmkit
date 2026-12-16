@@ -649,6 +649,12 @@ func (b bridge) RoundTrip(req *http.Request) (*http.Response, error) {
 		Params: args,
 		Header: make(http.Header),
 	})
+
+	resp, err = checkResponse(resp, err)
+	if err == nil {
+		err = resp.Err
+	}
+
 	if err != nil {
 		var rpcErr *RPCError
 		if !errors.As(err, &rpcErr) {

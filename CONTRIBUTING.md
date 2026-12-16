@@ -20,7 +20,7 @@ Edit the native binding templates to change the emitted Go layout. The [file tem
 
 ## Publish a release
 
-Add a changelog section such as `## v0.1.0`. After merging the release changes to `main`, push matched tags for the root and optional modules. Publish matching tags for the root, `cmd/evmkit`, `cmd/evmkit-vet`, `journal/sql`, and `signer` on the same commit. Update inter-module requirements when cutting a later release. The [release workflow](.github/workflows/release.yml) runs the race suite, builds both CLI commands for Linux, macOS, and Windows on amd64 and arm64, and publishes the archives and SPDX SBOMs. It signs the checksum manifest through GitHub artifact attestations. Use the release run to monitor the build and publication.
+Add a changelog section such as `## v0.1.0`. After merging the release changes to `main`, push matched tags for the root and optional modules. Publish matching tags for the root, `cmd/evmkit`, `cmd/evmkit-vet`, `journal/sql`, `indexer/orm`, and `signer` on the same commit. Update inter-module requirements when cutting a later release. The [release workflow](.github/workflows/release.yml) runs the race suite, builds both CLI commands for Linux, macOS, and Windows on amd64 and arm64, and publishes the archives and SPDX SBOMs. It signs the checksum manifest through GitHub artifact attestations. Use the release run to monitor the build and publication.
 
 Push the optional module tags first, then push the root tag by itself to trigger the workflow. GitHub Actions skips tag events when a push contains more than three tags. For an existing root tag with no release run, dispatch the workflow with `gh workflow run release.yml --ref main -f tag=v0.2.0`. The workflow builds from the supplied tag.
 

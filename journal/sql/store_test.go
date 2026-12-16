@@ -11,7 +11,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -485,6 +487,215 @@ func benchmarkSQLPrepare(b *testing.B, store *sqljournal.SQLStore) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// timedStore measures from Update entry to callback start, then from callback
+// start to Update return. The first interval includes transaction setup and
+// lock acquisition. The second includes preparation and commit.
+type timedStore struct {
+	evmkit.Store
+	wait []time.Duration
+	hold []time.Duration
+}
+
+func (s *timedStore) Update(ctx context.Context, from common.Address, prepare func(evmkit.AccountStore) (evmkit.Entry, error)) (evmkit.Entry, error) {
+	started := time.Now()
+
+	var acquired time.Time
+
+	entry, err := s.Store.Update(ctx, from, func(account evmkit.AccountStore) (evmkit.Entry, error) {
+		acquired = time.Now()
+		return prepare(account)
+	})
+	if err == nil && !acquired.IsZero() {
+		s.wait = append(s.wait, acquired.Sub(started))
+		s.hold = append(s.hold, time.Since(acquired))
+	}
+
+	return entry, err
+}
+
+func BenchmarkSQLSenderContention(b *testing.B) {
+	for _, backend := range []struct {
+		name    string
+		isolate func(testing.TB) string
+		store   func(testing.TB, string) (*sql.DB, *sqljournal.SQLStore)
+	}{
+		{
+			name:    "PostgreSQL",
+			isolate: isolatedPostgreSQL,
+			store:   pgStore,
+		},
+		{
+			name:    "MySQL",
+			isolate: isolatedMySQL,
+			store:   mysqlStore,
+		},
+	} {
+		b.Run(backend.name, func(b *testing.B) {
+			for _, scenario := range []struct {
+				name   string
+				method string
+				delay  time.Duration
+			}{
+				{
+					name: "baseline",
+				},
+				{
+					name:   "nonce-50ms",
+					method: "eth_getTransactionCount",
+					delay:  50 * time.Millisecond,
+				},
+				{
+					name:   "balance-10ms",
+					method: "eth_getBalance",
+					delay:  10 * time.Millisecond,
+				},
+				{
+					name:   "balance-50ms",
+					method: "eth_getBalance",
+					delay:  50 * time.Millisecond,
+				},
+			} {
+				b.Run(scenario.name, func(b *testing.B) {
+					benchmarkSenderContention(b, backend.isolate(b), backend.store, scenario.method, scenario.delay)
+				})
+			}
+		})
+	}
+}
+
+func benchmarkSenderContention(b *testing.B, dsn string, open func(testing.TB, string) (*sql.DB, *sqljournal.SQLStore), method string, delay time.Duration) {
+	b.Helper()
+
+	chain := evmtest.New(b)
+	signer := chain.Account("alice")
+	tx := evmkit.Tx{
+		To:       chain.Account("bob").Address(),
+		Gas:      21_000,
+		GasPrice: big.NewInt(2_000_000_000),
+	}
+
+	var delayed atomic.Int64
+
+	delayRPC := func(next evmkit.Handler) evmkit.Handler {
+		return func(ctx context.Context, req *evmkit.Request) (*evmkit.Response, error) {
+			if req.Method == method {
+				delayed.Add(1)
+
+				timer := time.NewTimer(delay)
+				defer timer.Stop()
+
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-timer.C:
+				}
+			}
+
+			return next(ctx, req)
+		}
+	}
+
+	var wallets [2]*evmkit.Wallet
+
+	var stores [2]*timedStore
+
+	for i := range wallets {
+		_, sqlStore := open(b, dsn)
+		if i == 0 {
+			if err := sqlStore.Migrate(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+		}
+
+		store := &timedStore{
+			Store: sqlStore,
+			wait:  make([]time.Duration, 0, (b.N+1)/2),
+			hold:  make([]time.Duration, 0, (b.N+1)/2),
+		}
+
+		client, err := evmkit.Dial(b.Context(), chain.URL(), evmkit.WithTransport(chain.Transport()), evmkit.WithStore(store), evmkit.WithMiddleware(delayRPC))
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		b.Cleanup(func() {
+			if err := client.Close(); err != nil {
+				b.Error(err)
+			}
+		})
+
+		wallets[i], stores[i] = client.WithSigner(signer), store
+	}
+
+	ctx := b.Context()
+	results := make([]uint64, b.N)
+	failures := make(chan error, len(wallets))
+
+	b.ResetTimer()
+
+	var workers sync.WaitGroup
+	for i, wallet := range wallets {
+		workers.Go(func() {
+			for attempt := i; attempt < b.N; attempt += len(wallets) {
+				signed, err := wallet.Prepare(ctx, tx, evmkit.NoSimulate())
+				if err != nil {
+					failures <- err
+					return
+				}
+
+				results[attempt] = signed.Nonce()
+			}
+		})
+	}
+
+	workers.Wait()
+	b.StopTimer()
+	close(failures)
+
+	for err := range failures {
+		b.Fatal(err)
+	}
+
+	slices.Sort(results)
+
+	for i, nonce := range results {
+		if nonce != uint64(i) {
+			b.Fatalf("nonce %d = %d", i, nonce)
+		}
+	}
+
+	if method != "" && delayed.Load() != int64(b.N) {
+		b.Fatalf("delayed %s calls = %d, want %d", method, delayed.Load(), b.N)
+	}
+
+	wait := append(stores[0].wait, stores[1].wait...)
+
+	hold := append(stores[0].hold, stores[1].hold...)
+	if len(wait) != b.N || len(hold) != b.N {
+		b.Fatalf("recorded %d waits and %d holds for %d attempts", len(wait), len(hold), b.N)
+	}
+
+	for _, measurement := range []struct {
+		name    string
+		samples []time.Duration
+	}{
+		{
+			name:    "acquire",
+			samples: wait,
+		},
+		{
+			name:    "hold",
+			samples: hold,
+		},
+	} {
+		slices.Sort(measurement.samples)
+		b.ReportMetric(float64(measurement.samples[(b.N-1)/2])/float64(time.Millisecond), measurement.name+"-p50-ms")
+		b.ReportMetric(float64(measurement.samples[(95*b.N+99)/100-1])/float64(time.Millisecond), measurement.name+"-p95-ms")
+	}
+
+	b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "attempts/s")
 }
 
 func TestPostgreSQLStorageFailureRollsBackNonce(t *testing.T) {

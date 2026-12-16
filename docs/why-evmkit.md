@@ -1,4 +1,142 @@
-# Sending the same ERC-20 payment three ways
+# Why evmkit?
+
+Use evmkit when an existing Go service needs to **send recoverable EVM
+transactions or turn contract events into tables it can query**. The SDK
+uses go-ethereum addresses, hashes, receipts, and ABI types. Your handlers
+and repositories stay in Go, and you keep ownership of your database schema.
+
+The difference shows up in failure cases. An RPC can accept a payment and
+lose its response. An indexer can die after a handler writes a row. In both
+cases, evmkit persists enough information to resume the original work. The
+application supplies its business identity or typed handler, while the SDK
+coordinates the transaction and recovery boundary.
+
+| If your application needs to… | Start with… |
+| --- | --- |
+| Read balances, receipts, or contracts | `evmkit.Dial` with a single RPC URL or a verified provider configuration |
+| Pay an invoice or submit a contract write safely | `Wallet.Send`, a stable `evmkit.Key(invoiceID)`, and a durable transaction store |
+| Query contract history in the application's own database | `evmkit gen --indexer`, typed event handlers, and `indexer.Run` or `Sync` |
+| Keep an existing go-ethereum integration | Reuse the address and ABI types and start by adopting evmkit for one workflow |
+
+## See the benefit in one payment
+
+Save the invoice or payment ID with the business record before submitting.
+Use the same ID when retrying that payment. A durable PostgreSQL or MySQL
+transaction store keeps the signed bytes and their nonce together before
+broadcast. A retry can find the original attempt after an RPC timeout or
+process restart. You still decide when the payment is final and what your
+business does with that result. [Transaction recovery](recovery.md) ·
+[SQL store setup](storage.md)
+
+Local development can start with the default in-memory store and the
+simulated chain in `evmtest`. The same payment code can then use a durable
+store in production. The local test exercises the important outcome:
+when a node accepts a transaction and loses its reply, retrying the
+payment still refers to the same signed hash. [Runnable payment test](examples/payments/payment_test.go)
+
+## Index events in the same Go application
+
+The embedded indexer is available in this checkout. Generate typed
+subscriptions from the contract ABI with the matching CLI. Register the
+deployment and write the database code you would already use in your
+application. A handler sees its decoded event and your native transaction,
+such as `*sql.Tx`, `bun.Tx`, `*gorm.DB`, or `pgx.Tx`. Its database changes
+commit with the checkpoint for that block. If a handler fails, a retry
+starts from the last committed block.
+
+```sh
+evmkit gen --indexer --abi Registry.json --pkg registry --out ./registry
+```
+
+<!-- go:check (ctx context.Context, client *evmkit.Client, db *sql.DB, address common.Address, firstBlock uint64) error -->
+```go
+idx, err := indexer.New(client, db, indexer.Config{Name: "registry"})
+if err != nil {
+    return err
+}
+
+err = idx.Register(registry.Index(address, firstBlock, registry.OnHashRegistered(
+    func(ctx context.Context, tx *sql.Tx, event contract.Event[registry.HashRegisteredEvent]) error {
+        _, err := tx.ExecContext(ctx,
+            "INSERT INTO registrations (hash, block_number) VALUES ($1, $2)",
+            common.Hash(event.Value.Hash).Hex(), event.Raw.BlockNumber,
+        )
+        return err
+    },
+)))
+if err != nil {
+    return err
+}
+
+if err := idx.Migrate(ctx); err != nil {
+    return err
+}
+return idx.Run(ctx)
+```
+
+PostgreSQL and MySQL both support database/sql, Bun, and GORM. pgx is
+available for PostgreSQL. Historical and live processing share one
+checkpoint, and the database coordinates a single active processor for a
+projection. Finalized indexing is the default. Low-latency indexing can
+use optimistic mode when the application supplies explicit inverse
+handlers. A handler may run more than once. Put external effects in an
+outbox if they need to follow a committed update. [Indexer guide](indexer.md)
+
+## Choose the tool that fits your stack
+
+| Tool | A good fit when… |
+| --- | --- |
+| go-ethereum `ethclient` | You want a low-level Ethereum client and already own the application-specific transaction or indexing machinery. |
+| go-ethereum `abigen` | You mainly want generated contract methods around an existing submission, signing, or event pipeline. |
+| Ponder | You prefer a TypeScript indexing project with typed handlers, managed indexing tables, and an API server. |
+| evmkit | A Go service needs contract interactions, recoverable writes, and event projections in an existing SQL schema. |
+
+Ponder and evmkit both offer typed indexing. The decision is often where you
+want the application code and database transaction to live. A Go team
+using sqlc, Bun, GORM, pgx, or database/sql can run evmkit in its service
+and reuse its repositories. A team that wants a dedicated TypeScript indexer
+and an API layer can use Ponder directly.
+
+## Ethereum mainnet indexer benchmark
+
+The comparison uses a fixed range of USDC `Transfer` events and verifies
+every output row against an independent mainnet log query. Both indexers
+use the same public RPC endpoint and local PostgreSQL server.
+
+The fixed range was Ethereum mainnet blocks **24,000,000–24,000,031**.
+Both indexers read through dRPC and wrote the same projection to
+PostgreSQL 16.4. Each timed run used a fresh database. Three trials alternated
+engine order, and every trial produced the same 1,566 rows as the reference
+query, including block number, log identity, sender, recipient, and amount.
+
+| Indexer | Median cold backfill | Median JSON-RPC calls | Verified rows per trial |
+| --- | ---: | ---: | ---: |
+| evmkit, Go 1.26.12 | 6.52 s | 72 | 1,566 |
+| Ponder 0.18.10, Node.js 24.22.3 | 4.72 s | 44 | 1,566 |
+
+Ponder finished this cold backfill faster and used fewer RPC calls. Use that
+result when startup-to-first-query latency is the deciding factor for a
+similar workload. Choose evmkit when you want the projection to run in
+your Go service and commit directly through the transaction your Go
+repositories already use.
+
+The timings include process startup, schema setup, fetching, and commits.
+They end at successful `SyncTo` exit for evmkit and historical readiness for
+Ponder, with 100 ms polling resolution for the latter. This window does not
+measure sustained indexing throughput, warm-cache replay, MySQL, reorg
+handling, or provider failover. [Reproduce the benchmark](../indexer/orm/benchmarks/ponder/README.md)
+
+
+## Try the smallest useful integration
+
+Use the [balance example](getting-started.md) to connect an existing service,
+then pick the workflow you need. The [payment test](examples/payments/payment_test.go)
+runs without funding or a deployed node. For an application that already
+has a repository and schema, start with the [indexer quickstart](indexer.md#quickstart)
+and register one contract. You can add deployments and a durable projection
+without replacing the rest of your backend.
+
+## Sending the same ERC-20 payment three ways
 
 The examples send the same raw token amount to the same recipient using go-ethereum address and transaction types. The examples take an initialized client and signer. Use a deadline that allows for confirmation, and verify the chain, token contract, and recipient before submitting.
 
@@ -6,7 +144,7 @@ The examples send the same raw token amount to the same recipient using go-ether
 | --- | --- | --- | --- |
 | Encode | Pack arguments using the ERC-20 ABI. | Call the generated `Transfer` method. | Use the ERC-20 writer or generated evmkit binding. |
 | Prepare | Read the nonce, estimate gas, select fees, and sign. | Supply `bind.TransactOpts` and let the generated binding build and submit the transaction. | The wallet simulates the call, estimates fees and gas, and coordinates nonce allocation. |
-| Recover | Persist signed bytes with the business operation ID before sending. | Persist signed bytes through an application-owned submission path or backend. | Supply `evmkit.Key(paymentID)` and configure a durable journal. |
+| Recover | Persist signed bytes with the business operation ID before sending. | Persist signed bytes through an application-owned submission path or backend. | Supply `evmkit.Key(paymentID)` and configure a durable transaction store. |
 | Confirm | Poll the receipt, check execution status, and apply the application’s confirmation policy. | Use `bind.WaitMined`, check execution status, and apply the application’s confirmation policy. | Use `Pending.Wait` with a confirmation depth or finalized settlement. |
 
 ## ethclient with transaction fields under application control
@@ -137,7 +275,7 @@ An existing binding can take an evmkit client as its RPC backend. To run a bindi
 
 ## evmkit with a journaled payment ID
 
-Configure a durable journal on the wallet’s client and save `paymentID` with the intended token, recipient, and amount in the application. Reuse that key for the same logical payment. This example waits for two confirmations. Choose the depth or finalized policy required by your application.
+Configure a durable store on the wallet’s client and save `paymentID` with the intended token, recipient, and amount in the application. Reuse that key for the same logical payment. This example waits for two confirmations. Choose the depth or finalized policy required by your application.
 
 <!-- go:check (ctx context.Context, wallet *evmkit.Wallet, tokenAddress, recipient common.Address, amount *big.Int, paymentID string) error -->
 ```go

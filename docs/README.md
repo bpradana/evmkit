@@ -10,6 +10,7 @@ Start with [one read request](getting-started.md) or run one of the [examples](e
 | [Transaction storage](storage.md) | Memory, PostgreSQL, MySQL, SQLite, and migration |
 | [Signers](signers.md) | Local keys, keyfiles, remote signers, and message signatures |
 | [Contracts and tokens](contracts.md) | ERC-20, ERC-721, ERC-1155, ERC-6909, wrapped native tokens, ERC-4626 vaults, and ABI calls |
+| [Embedded indexer](indexer.md) | Typed handlers, SQL transactions, discovery and replay |
 | [Events](events.md) | Filters, inclusive backfills, streaming, cursors, and reorganizations |
 | [Operations](operations.md) | Provider and signer setup, diagnostics, and incident recovery |
 | [Testing](testing.md) | In-process EVM tests, RPC fault injection, scripted responses, and adapter integration |

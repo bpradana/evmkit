@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/evmtest"
@@ -92,6 +93,62 @@ func TestSharedMemoryStoreCoordinatesIndependentClients(t *testing.T) {
 	receipt, err := pending.Wait(ctx)
 	if err != nil || receipt.TxHash != hash {
 		t.Fatalf("settlement = %v, %v", receipt, err)
+	}
+}
+
+func TestBalanceLookupAllowsConcurrentKeyRecovery(t *testing.T) {
+	store := evmkit.NewMemoryStore(1337)
+	chain := evmtest.New(t, evmkit.WithStore(store))
+	sender := chain.Account("alice")
+	tx := evmkit.Tx{
+		To: chain.Account("bob").Address(),
+	}
+	other := chain.Client().WithSigner(sender)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var prepared *types.Transaction
+
+	const key = "shared-payment"
+
+	balanceFailure := errors.New("balance lookup unavailable")
+	middleware := func(next evmkit.Handler) evmkit.Handler {
+		return func(ctx context.Context, req *evmkit.Request) (*evmkit.Response, error) {
+			if req.Method != "eth_getBalance" {
+				return next(ctx, req)
+			}
+
+			var err error
+
+			prepared, err = other.Prepare(ctx, tx, evmkit.Key(key))
+			if err != nil {
+				return nil, err
+			}
+
+			return nil, balanceFailure
+		}
+	}
+
+	client, err := evmkit.Dial(ctx, chain.URL(), evmkit.WithTransport(chain.Transport()), evmkit.WithStore(store), evmkit.WithMiddleware(middleware))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = client.Close()
+	})
+
+	wallet := client.WithSigner(sender)
+
+	got, err := wallet.Prepare(ctx, tx, evmkit.Key(key))
+	if err != nil || prepared == nil || got == nil || got.Hash() != prepared.Hash() || got.Nonce() != 0 {
+		t.Fatalf("prepared concurrently = %v, recovered = %v, error = %v", prepared, got, err)
+	}
+
+	entries, err := store.Open(ctx, sender.Address())
+	if err != nil || len(entries) != 1 || entries[0].Hash != got.Hash() {
+		t.Fatalf("stored attempts = %v, error = %v", entries, err)
 	}
 }
 

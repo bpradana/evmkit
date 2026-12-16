@@ -31,6 +31,7 @@ type bindingData struct {
 	Errors      []bindingDeclaration
 	Deployment  *bindingDeployment
 	UsesContext bool
+	Indexer     bool
 	UsesBigInt  bool
 }
 
@@ -47,14 +48,15 @@ type bindingMethod struct {
 }
 
 type bindingDeclaration struct {
-	Name      string
-	ABIName   string
-	Signature string
-	Fields    []bindingField
-	Indexed   []bindingField
-	Events    string
-	Filtered  string
-	Watch     string
+	Name         string
+	ABIName      string
+	Signature    string
+	Fields       []bindingField
+	Indexed      []bindingField
+	FilterFields []bindingField
+	Events       string
+	Filtered     string
+	Watch        string
 }
 
 type bindingDeployment struct {
@@ -76,12 +78,18 @@ func nativeBinding(pkg, source, bytecode string) (string, error) {
 }
 
 func nativeBindingWithDocs(pkg, source, bytecode string, docs map[string]string) (string, error) {
+	return nativeBindingWithIndexer(pkg, source, bytecode, docs, false)
+}
+
+func nativeBindingWithIndexer(pkg, source, bytecode string, docs map[string]string, indexEvents bool) (string, error) {
 	spec, err := contract.ParseABI(strings.NewReader(source))
 	if err != nil {
 		return "", err
 	}
 
 	data := describeBinding(pkg, source, bytecode, spec)
+
+	data.Indexer = indexEvents && len(data.Events) > 0
 	for i := range data.Methods {
 		data.Methods[i].Comment = docs[data.Methods[i].Signature]
 	}
@@ -125,7 +133,10 @@ func describeBinding(pkg, source, bytecode string, spec abi.ABI) bindingData {
 		event := spec.Events[name]
 		fields := types.fields(event.Inputs)
 
-		var indexed []bindingField
+		var (
+			indexed []bindingField
+			filters []bindingField
+		)
 
 		for i, arg := range event.Inputs {
 			if arg.Indexed {
@@ -133,19 +144,24 @@ func describeBinding(pkg, source, bytecode string, spec abi.ABI) bindingData {
 					Name: "topic" + fields[i].Name,
 					Type: fields[i].Type,
 				})
+				filters = append(filters, bindingField{
+					Name: fields[i].Name,
+					Type: "[]" + fields[i].Type,
+				})
 			}
 		}
 
 		eventName := unique(exported(name, "Event"), usedEvents)
 
 		declaration := bindingDeclaration{
-			Name:      eventName,
-			ABIName:   event.Name,
-			Signature: event.Sig,
-			Fields:    fields,
-			Indexed:   indexed,
-			Events:    unique(eventName+"Events", usedMembers),
-			Watch:     unique("Watch"+eventName, usedMembers),
+			Name:         eventName,
+			ABIName:      event.Name,
+			Signature:    event.Sig,
+			Fields:       fields,
+			Indexed:      indexed,
+			FilterFields: filters,
+			Events:       unique(eventName+"Events", usedMembers),
+			Watch:        unique("Watch"+eventName, usedMembers),
 		}
 		if len(indexed) > 0 {
 			declaration.Filtered = unique(eventName+"FilteredEvents", usedMembers)

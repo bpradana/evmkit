@@ -1,6 +1,6 @@
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
-PACKAGES := ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/sql/... ./signer/...
+PACKAGES := ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/sql/... ./signer/... ./indexer/orm/...
 
 .PHONY: check test lint vet gen-check
 
@@ -21,3 +21,5 @@ vet:
 gen-check:
 	$(GO) test ./cmd/evmkit -run 'Test(Generator|NativeGenerator)'
 	$(GO) test ./cmd/evmkit/testdata/registry
+	$(GO) run ./cmd/evmkit gen --check --indexer --abi docs/examples/indexregistry/Registry.json --pkg indexregistry --out docs/examples/indexregistry
+	$(GO) run ./cmd/evmkit gen --check --indexer --abi docs/examples/indextransfers/ERC20.json --pkg indextransfers --out docs/examples/indextransfers

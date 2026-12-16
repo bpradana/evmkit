@@ -315,9 +315,10 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 	}
 
 	var (
-		call Call
-		gas  uint64
-		fees Fees
+		call    Call
+		gas     uint64
+		fees    Fees
+		balance *big.Int
 	)
 
 	preflight := func() error {
@@ -382,13 +383,11 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 			return nil, err
 		}
 
-		balance, err := w.c.Balance(ctx, from, PendingBlock)
-		if isPendingUnsupported(err) {
-			balance, err = w.c.Balance(ctx, from)
-		}
-
-		if err != nil {
-			return nil, err
+		if dry {
+			balance, err = w.pendingBalance(ctx, from)
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		if needed := new(big.Int).Add(cost.Total, unsigned.Value()); balance.Cmp(needed) < 0 {
@@ -399,13 +398,20 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 	}
 
 	if o.delegate == nil {
-		if err := preflight(); err != nil {
-			if !dry && o.key != "" {
-				return w.recoverAfterPreflight(ctx, from, identity, o, broadcast, err)
-			}
+		err = preflight()
+	}
 
-			return fail(err)
+	if err == nil && !dry {
+		// Balance is advisory and independent of the nonce allocated by the store.
+		balance, err = w.pendingBalance(ctx, from)
+	}
+
+	if err != nil {
+		if !dry && o.key != "" {
+			return w.recoverAfterPreflight(ctx, from, identity, o, broadcast, err)
 		}
+
+		return fail(err)
 	}
 
 	if !dry {
@@ -442,6 +448,15 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 	}
 
 	return p
+}
+
+func (w *Wallet) pendingBalance(ctx context.Context, from common.Address) (*big.Int, error) {
+	balance, err := w.c.Balance(ctx, from, PendingBlock)
+	if isPendingUnsupported(err) {
+		return w.c.Balance(ctx, from)
+	}
+
+	return balance, err
 }
 
 func (w *Wallet) bumpUnderpriced(ctx context.Context, p *Pending, all bool) *Pending {

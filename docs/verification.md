@@ -39,6 +39,58 @@ and blockchain confirmation are outside this workload.
 | PostgreSQL 16.4 | 4.99 ms | 74,324 | 1,062 |
 | MySQL 8.4.8 | 8.95 ms | 65,912 | 981 |
 
+### Sender lock contention under RPC latency
+
+Two independent evmkit clients and database pools shared one funded sender.
+Each worker prepared native transfers in a loop using fixed gas and execution
+fees and a simulated RPC transport with an injected delay on one method.
+Every run checked for 100 contiguous, unique nonces and one delayed RPC call
+per attempt in the delay scenarios. Figures are medians of three runs on
+Linux amd64 with Go 1.26.12 and `GOMAXPROCS=2`.
+
+The acquisition interval includes transaction setup and waiting for the row
+lock. The hold interval starts as the SQL store enters its preparation
+callback and ends when the store returns after commit. These intervals
+approximate row-lock wait and hold times. Preparation throughput excludes
+broadcast and confirmation. The workload uses a local signer and does not
+measure L1 fee lookups, remote signing, or funded-chain traffic.
+
+Before moving the pending-balance lookup outside the store lock, the benchmark measured the following.
+
+| Store | Added RPC delay | Acquire p50 / p95 | Hold p50 / p95 | Prepared attempts/s |
+| --- | --- | ---: | ---: | ---: |
+| PostgreSQL | None | 3.6 / 7.1 ms | 3.7 / 5.9 ms | 216.9 |
+| PostgreSQL | 50 ms pending nonce | 1.1 / 6.7 ms | 3.4 / 7.7 ms | 34.3 |
+| PostgreSQL | 10 ms pending balance | 14.0 / 17.5 ms | 14.1 / 17.0 ms | 69.0 |
+| PostgreSQL | 50 ms pending balance | 54.1 / 58.1 ms | 54.1 / 58.1 ms | 18.1 |
+| MySQL | None | 5.9 / 9.9 ms | 4.7 / 8.0 ms | 160.8 |
+| MySQL | 50 ms pending nonce | 1.1 / 4.2 ms | 4.7 / 7.3 ms | 34.5 |
+| MySQL | 10 ms pending balance | 16.5 / 20.8 ms | 15.4 / 18.3 ms | 59.7 |
+| MySQL | 50 ms pending balance | 57.1 / 79.4 ms | 55.9 / 76.9 ms | 16.2 |
+
+```sh
+GOMAXPROCS=2 go test ./journal/sql -run '^$' \
+  -bench '^BenchmarkSQLSenderContention$' -benchtime=100x -count=3
+```
+
+Set `EVM_TEST_POSTGRES` and `EVM_TEST_MYSQL` to run both cases against local
+writable primaries. The benchmark creates and cleans up a PostgreSQL schema
+and a MySQL database.
+
+#### Before and after moving the balance lookup
+
+The same benchmark was rerun after moving the pending-balance lookup before
+the SQL store update. The transaction still uses the balance snapshot to
+check the transfer value and estimated maximum fee before signing. All runs
+verified contiguous, unique nonces.
+
+| Store | Added balance delay | Median acquisition | Median hold | Prepared attempts/s |
+| --- | ---: | ---: | ---: | ---: |
+| PostgreSQL | 10 ms | 14.0 → 1.1 ms | 14.1 → 3.1 ms | 69.0 → 117.4 |
+| PostgreSQL | 50 ms | 54.1 → 1.1 ms | 54.1 → 3.2 ms | 18.1 → 33.0 |
+| MySQL | 10 ms | 16.5 → 1.2 ms | 15.4 → 4.5 ms | 59.7 → 106.5 |
+| MySQL | 50 ms | 57.1 → 1.4 ms | 55.9 → 4.5 ms | 16.2 → 32.7 |
+
 ## v0.4.0 baseline
 
 The migration baseline is `42ec690`. The baseline Go tests, vet and binding

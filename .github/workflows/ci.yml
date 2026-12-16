@@ -53,7 +53,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
-          args: ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/sql/... ./signer/...
+          args: ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/sql/... ./signer/... ./indexer/orm/...
 
   postgres:
     runs-on: ubuntu-latest
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
-      - run: go test -race -count=1 ./journal/sql/... ./cmd/evmkit/...
+      - run: go test -race -count=1 ./journal/sql/... ./cmd/evmkit/... ./indexer/orm/...
         env:
           EVM_TEST_POSTGRES: postgres://postgres:evmkit@127.0.0.1:5432/postgres?sslmode=disable
 
@@ -99,7 +99,7 @@ jobs:
         with:
           go-version: '1.26.x'
           check-latest: true
-      - run: go test -race -count=1 ./journal/sql/... ./cmd/evmkit/...
+      - run: go test -race -count=1 ./journal/sql/... ./cmd/evmkit/... ./indexer/orm/...
         env:
           EVM_TEST_MYSQL: root:evmkit@tcp(127.0.0.1:3306)/?tls=false
           EVM_TEST_MYSQL_URL: mysql://root:evmkit@127.0.0.1:3306/mysql?tls=false
@@ -110,7 +110,7 @@ jobs:
       GOWORK: 'off'
     strategy:
       matrix:
-        module: [cmd/evmkit, cmd/evmkit-vet, journal/sql, signer]
+        module: [cmd/evmkit, cmd/evmkit-vet, journal/sql, signer, indexer/orm]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
