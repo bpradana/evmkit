@@ -14,7 +14,7 @@ A native send requires a recipient and an amount in smallest units. Use `units.P
 
 The client’s gas policy sets a fee when the transaction omits it. Configure a ceiling with `WithMaxFee` in wei per gas unit. Replacement fees also respect the client’s ceiling. Simulation can help catch reverts before broadcast. A successful simulation can still be followed by a revert if state changes before inclusion.
 
-`evmkit.Key(paymentID)` associates a payment with a journal identity. The journal compares the recipient, amount, calldata, and access list. Changing these values under the same key returns `ErrKeyReused`. Store the key durably and reuse it across attempts for that same business action. Configure a [durable journal](journals.md) for retries across process restarts.
+`evmkit.Key(paymentID)` associates a payment with a journal identity. The journal compares the recipient, amount, calldata, and access list. Changing these values under the same key returns `ErrKeyReused`. Store the key durably and reuse it across attempts for that same business action. Configure a [durable store](storage.md) for retries across process restarts.
 
 ## Use multiple signers or workers
 
@@ -22,7 +22,7 @@ The client’s gas policy sets a fee when the transaction omits it. Configure a 
 
 Keyed sends through pools on the same client are coordinated in-process. If separate clients or workers can submit the same payment concurrently, serialize by payment key in the application or persist the assigned sender before sending.
 
-The default nonce allocator coordinates one signing account within one client. When multiple clients or processes send from the same account, configure a shared `NonceManager` and shared durable journal. Coordinate recovery across workers as well. [Send journals](journals.md)
+The default store coordinates each account within one client. Clients in one process can share a single memory store. Processes that share a signer need a shared PostgreSQL or MySQL store and a coordinated recovery plan. [Transaction storage](storage.md)
 
 ## React to the observed result
 
@@ -57,7 +57,7 @@ For EIP-4844, both replacement operations reuse the original sidecar and at leas
 
 ## Separate preparation from broadcast
 
-`Prepare` signs and reserves a nonce. Retain the signed bytes when you manage submission yourself. `SendRaw` accepts the prepared transaction and recognizes signed attempts with existing receipts. For an atomic application record plus SQL journal write, use `InTx(dbTx)` and commit before calling `SendRaw`. [Atomic preparation](journals.md#commit-a-signed-payment-with-application-state)
+`Prepare` signs and reserves a nonce. Retain the signed bytes when you manage submission yourself. `SendRaw` accepts the prepared transaction and recognizes signed attempts with existing receipts. Use an application outbox to record business state and the intent to submit a transaction together. [Application outbox](storage.md#application-outbox)
 
 ## Transaction lifecycle
 

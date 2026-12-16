@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0
+
+- Support atomic transaction preparation and recovery on MySQL 8.4 with InnoDB. Existing MySQL journal entries survive migration.
+- Use a single store configuration. Remove standalone nonce managers, Redis adapters, caller-owned SQL preparation transactions, `Wallet.Deploy`, and `Pending.Err`.
+- Support MySQL alongside PostgreSQL in the journal CLI.
+
+[Migration guide](https://github.com/bpradana/evmkit/blob/v0.5.0/docs/migration.md) · [Verification](https://github.com/bpradana/evmkit/blob/v0.5.0/docs/verification.md)
+
 ## v0.4.0
 
 - Require Go 1.26 or newer and update dependencies to address the reported advisories.

@@ -36,9 +36,7 @@ type SQLStore struct {
 	chain   uint64
 }
 
-var _ evmkit.Journal = (*SQLStore)(nil)
-
-// New configures a journal. Install the chosen database driver in the application
+// New configures a chain-scoped transaction store. Install the chosen database driver in the application
 // and call Migrate before opening a wallet.
 func New(db *sql.DB, dialect Dialect, chainID uint64) *SQLStore {
 	return &SQLStore{
@@ -48,7 +46,7 @@ func New(db *sql.DB, dialect Dialect, chainID uint64) *SQLStore {
 	}
 }
 
-// Migrate creates the journal table if needed.
+// Migrate creates the store tables and indexes if needed.
 func (s *SQLStore) Migrate(ctx context.Context) error {
 	if s.db == nil || s.chain == 0 {
 		return errors.New("journal: a database and chain ID are required")
@@ -60,9 +58,9 @@ func (s *SQLStore) Migrate(ctx context.Context) error {
 		return errors.New("journal: unsupported SQL dialect")
 	}
 
-	text := "TEXT"
+	text, engine := "TEXT", ""
 	if s.dialect == MySQL {
-		text = "LONGTEXT"
+		text, engine = "LONGTEXT", " ENGINE=InnoDB"
 	}
 
 	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS evmkit_entries (
@@ -75,42 +73,66 @@ func (s *SQLStore) Migrate(ctx context.Context) error {
 		entry_json `+text+` NOT NULL,
 		PRIMARY KEY(chain_id,sender,tx_hash),
 		UNIQUE(chain_id,sender,payment_key)
-	)`)
+	)`+engine)
 	if err != nil {
 		return err
 	}
 
-	if s.dialect != MySQL {
-		if _, err = s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS evmkit_senders (
-			chain_id VARCHAR(20) NOT NULL,
-			sender VARCHAR(42) NOT NULL,
-			PRIMARY KEY(chain_id,sender)
-		)`); err != nil {
-			return err
-		}
-
-		if _, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS evmkit_entries_high_water
-			ON evmkit_entries (chain_id,sender,LENGTH(nonce_value),nonce_value)`); err != nil {
-			return err
-		}
-
-		_, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS evmkit_entries_nonce
-			ON evmkit_entries (chain_id,sender,nonce_value)`)
-
+	if _, err = s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS evmkit_senders (
+		chain_id VARCHAR(20) NOT NULL,
+		sender VARCHAR(42) NOT NULL,
+		PRIMARY KEY(chain_id,sender)
+	)`+engine); err != nil {
 		return err
 	}
 
-	// MySQL does not support CREATE INDEX IF NOT EXISTS. Check the catalog
-	// after an error so concurrent calls can both complete successfully.
-	_, err = s.db.ExecContext(ctx, `CREATE INDEX evmkit_entries_nonce
+	if s.dialect == MySQL {
+		var count int
+
+		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables
+			WHERE table_schema = DATABASE() AND table_name IN ('evmkit_entries','evmkit_senders')
+			AND engine = 'InnoDB'`).Scan(&count)
+		if err != nil {
+			return err
+		}
+
+		if count != 2 {
+			return errors.New("journal: MySQL requires InnoDB for both evmkit tables")
+		}
+
+		if err := s.mysqlIndex(ctx, "evmkit_entries_high_water",
+			`CREATE INDEX evmkit_entries_high_water ON evmkit_entries (chain_id,sender,(LENGTH(nonce_value)),nonce_value)`); err != nil {
+			return err
+		}
+
+		return s.mysqlIndex(ctx, "evmkit_entries_nonce",
+			`CREATE INDEX evmkit_entries_nonce ON evmkit_entries (chain_id,sender,nonce_value)`)
+	}
+
+	if _, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS evmkit_entries_high_water
+		ON evmkit_entries (chain_id,sender,LENGTH(nonce_value),nonce_value)`); err != nil {
+		return err
+	}
+
+	_, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS evmkit_entries_nonce
 		ON evmkit_entries (chain_id,sender,nonce_value)`)
-	if err != nil {
-		var found int
 
-		check := s.db.QueryRowContext(ctx, `SELECT 1 FROM information_schema.statistics
-			WHERE table_schema = DATABASE() AND table_name = 'evmkit_entries'
-			AND index_name = 'evmkit_entries_nonce' LIMIT 1`).Scan(&found)
-		if check == nil {
+	return err
+}
+
+func (s *SQLStore) mysqlIndex(ctx context.Context, name, statement string) error {
+	const exists = `SELECT EXISTS(SELECT 1 FROM information_schema.statistics
+		WHERE table_schema = DATABASE() AND table_name = 'evmkit_entries' AND index_name = ?)`
+
+	var found bool
+	if err := s.db.QueryRowContext(ctx, exists, name).Scan(&found); err != nil || found {
+		return err
+	}
+
+	_, err := s.db.ExecContext(ctx, statement)
+	if err != nil {
+		// Another migration may have created this index concurrently.
+		if check := s.db.QueryRowContext(ctx, exists, name).Scan(&found); check == nil && found {
 			return nil
 		}
 	}
@@ -128,16 +150,14 @@ func (s *SQLStore) Put(ctx context.Context, e evmkit.Entry) error {
 		_ = tx.Rollback()
 	}()
 
-	if err = s.PutInTx(ctx, tx, e); err != nil {
+	if err = s.putInTx(ctx, tx, e); err != nil {
 		return err
 	}
 
 	return tx.Commit()
 }
 
-// PutInTx adds an entry to the caller's database transaction. Commit the
-// transaction before broadcasting the signed bytes.
-func (s *SQLStore) PutInTx(ctx context.Context, tx *sql.Tx, e evmkit.Entry) error {
+func (s *SQLStore) putInTx(ctx context.Context, tx *sql.Tx, e evmkit.Entry) error {
 	if e.ChainID != s.chain {
 		return evmkit.ErrWrongChain
 	}
@@ -218,19 +238,13 @@ func (s *SQLStore) ByKey(ctx context.Context, from common.Address, key string) (
 	return readEntry(s.db.QueryRowContext(ctx, s.query(`SELECT entry_json FROM evmkit_entries WHERE chain_id=? AND sender=? AND payment_key=?`), strconv.FormatUint(s.chain, 10), from.Hex(), keyHash(key)))
 }
 
-// ByKeyInTx reads a payment inside the caller's database transaction.
-func (s *SQLStore) ByKeyInTx(ctx context.Context, tx *sql.Tx, from common.Address, key string) (evmkit.Entry, bool, error) {
+func (s *SQLStore) byKeyInTx(ctx context.Context, tx *sql.Tx, from common.Address, key string) (evmkit.Entry, bool, error) {
 	return readEntry(tx.QueryRowContext(ctx, s.query(`SELECT entry_json FROM evmkit_entries WHERE chain_id=? AND sender=? AND payment_key=?`), strconv.FormatUint(s.chain, 10), from.Hex(), keyHash(key)))
 }
 
 // Open returns outstanding entries for the sender.
 func (s *SQLStore) Open(ctx context.Context, from common.Address) ([]evmkit.Entry, error) {
 	return s.entries(ctx, s.db, from, "entry_state NOT IN ('final','superseded')")
-}
-
-// OpenInTx reads outstanding entries within the caller's transaction.
-func (s *SQLStore) OpenInTx(ctx context.Context, tx *sql.Tx, from common.Address) ([]evmkit.Entry, error) {
-	return s.entries(ctx, tx, from, "entry_state NOT IN ('final','superseded')")
 }
 
 // ByNonce returns all stored attempts for a nonce, including finalized entries.

@@ -132,7 +132,7 @@ func TestWaitReturnsReplacementWithoutWinner(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 
-			if err := c.journal.Put(ctx, p.entry); err != nil {
+			if err := c.store.Put(ctx, p.entry); err != nil {
 				t.Fatal(err)
 			}
 
@@ -149,7 +149,7 @@ func TestWaitReturnsReplacementWithoutWinner(t *testing.T) {
 				wantState = EntrySuperseded
 			}
 
-			entries, err := c.journal.(*MemoryJournal).ByNonce(ctx, p.entry.From, p.entry.Nonce)
+			entries, err := c.store.ByNonce(ctx, p.entry.From, p.entry.Nonce)
 			if err != nil || len(entries) != 1 || entries[0].State != wantState {
 				t.Fatalf("journal entries = %+v, %v; want state %q", entries, err, wantState)
 			}

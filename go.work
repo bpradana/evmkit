@@ -4,9 +4,7 @@ use (
 	.
 	./cmd/evmkit
 	./cmd/evmkit-vet
-	./journal/redis
 	./journal/sql
-	./nonce/redis
 	./signer
 )
 
@@ -16,8 +14,7 @@ replace (
 	github.com/bpradana/evmkit v0.3.0 => .
 	github.com/bpradana/evmkit v0.3.1 => .
 	github.com/bpradana/evmkit v0.4.0 => .
+	github.com/bpradana/evmkit v0.5.0 => .
 )
 
-replace github.com/bpradana/evmkit/journal/redis v0.4.0 => ./journal/redis
-
-replace github.com/bpradana/evmkit/journal/sql v0.4.0 => ./journal/sql
+replace github.com/bpradana/evmkit/journal/sql v0.5.0 => ./journal/sql

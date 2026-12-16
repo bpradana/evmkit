@@ -7,22 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/bpradana/evmkit"
-	"github.com/bpradana/evmkit/journal/redis"
 	"github.com/bpradana/evmkit/journal/sql"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq" // Register the CLI PostgreSQL driver.
-	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 )
 
 type journalOptions struct {
 	storeURL string
-	prefix   string
 	chainID  uint64
 }
 
@@ -38,15 +38,14 @@ func newJournalCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "journal",
-		Short: "Inspect or repair a PostgreSQL or Redis transaction store",
+		Short: "Inspect or repair a PostgreSQL or MySQL transaction store",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return errors.New("journal: expected ls or repair")
 		},
 	}
 	flags := cmd.PersistentFlags()
-	flags.StringVar(&opts.storeURL, "store", os.Getenv("EVM_JOURNAL"), "PostgreSQL or Redis URL")
-	flags.StringVar(&opts.prefix, "prefix", "evmkit", "Redis journal prefix")
+	flags.StringVar(&opts.storeURL, "store", os.Getenv("EVM_JOURNAL"), "PostgreSQL or MySQL URL")
 	flags.Uint64Var(&opts.chainID, "chain-id", 0, "Journal chain ID")
 
 	list := &cobra.Command{
@@ -78,7 +77,7 @@ func newJournalCommand() *cobra.Command {
 	return cmd
 }
 
-func (o journalOptions) withStore(ctx context.Context, action func(context.Context, evmkit.Journal) error) error {
+func (o journalOptions) withStore(ctx context.Context, action func(context.Context, evmkit.Store) error) error {
 	if o.storeURL == "" || o.chainID == 0 {
 		return errors.New("journal: --store and --chain-id are required")
 	}
@@ -86,32 +85,83 @@ func (o journalOptions) withStore(ctx context.Context, action func(context.Conte
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	if strings.HasPrefix(o.storeURL, "postgresql://") || strings.HasPrefix(o.storeURL, "postgres://") {
-		db, err := sql.Open("postgres", o.storeURL)
+	db, dialect, err := openJournalDatabase(o.storeURL)
+	if err != nil {
+		return err
+	}
+
+	err = action(ctx, sqljournal.New(db, dialect, o.chainID))
+
+	return errors.Join(err, db.Close())
+}
+
+func openJournalDatabase(raw string) (*sql.DB, sqljournal.Dialect, error) {
+	switch {
+	case strings.HasPrefix(raw, "postgresql://"), strings.HasPrefix(raw, "postgres://"):
+		db, err := sql.Open("postgres", raw)
 		if err != nil {
-			return errors.New("journal: invalid PostgreSQL store URL")
+			return nil, "", errors.New("journal: invalid PostgreSQL store URL")
 		}
 
-		err = action(ctx, sqljournal.NewPostgreSQL(db, o.chainID))
+		return db, sqljournal.PostgreSQL, nil
+	case strings.HasPrefix(raw, "mysql://"):
+		config, err := mysqlJournalConfig(raw)
+		if err != nil {
+			return nil, "", err
+		}
 
-		return errors.Join(err, db.Close())
+		connector, err := mysql.NewConnector(config)
+		if err != nil {
+			return nil, "", errors.New("journal: invalid MySQL store configuration")
+		}
+
+		return sql.OpenDB(connector), sqljournal.MySQL, nil
+	default:
+		return nil, "", errors.New("journal: expected a postgres:// or mysql:// store URL")
+	}
+}
+
+func mysqlJournalConfig(raw string) (*mysql.Config, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User == nil || u.User.Username() == "" || u.Fragment != "" {
+		return nil, errors.New("journal: invalid MySQL store URL")
 	}
 
-	config, err := redis.ParseURL(o.storeURL)
-	if err != nil {
-		return errors.New("journal: expected a postgres://, redis:// or rediss:// store URL")
+	database := strings.TrimPrefix(u.Path, "/")
+	if database == "" || strings.Contains(database, "/") {
+		return nil, errors.New("journal: MySQL store URL requires a database name")
 	}
 
-	backend := redis.NewClient(config)
-	defer func() {
-		_ = backend.Close()
-	}()
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(query) > 0 && (len(query) != 1 || len(query["tls"]) != 1) {
+		return nil, errors.New("journal: MySQL store URL accepts only the tls query option")
+	}
 
-	return action(ctx, redisjournal.New(backend, o.prefix, o.chainID))
+	port := u.Port()
+	if port == "" {
+		port = "3306"
+	}
+
+	config := mysql.NewConfig()
+	config.User = u.User.Username()
+	config.Passwd, _ = u.User.Password()
+	config.Net = "tcp"
+	config.Addr = net.JoinHostPort(u.Hostname(), port)
+	config.DBName = database
+
+	config.TLSConfig = "true"
+	if query.Has("tls") {
+		config.TLSConfig = query.Get("tls")
+		if config.TLSConfig != "true" && config.TLSConfig != "false" {
+			return nil, errors.New("journal: MySQL store TLS must be true or false")
+		}
+	}
+
+	return config, nil
 }
 
 func listJournal(ctx context.Context, output io.Writer, opts journalOptions, sender string) error {
-	return opts.withStore(ctx, func(ctx context.Context, store evmkit.Journal) error {
+	return opts.withStore(ctx, func(ctx context.Context, store evmkit.Store) error {
 		address, err := evmkit.ParseAddress(sender)
 		if err != nil {
 			return err
@@ -149,20 +199,15 @@ func repairJournal(ctx context.Context, out io.Writer, opts journalOptions, endp
 		return errors.New("journal repair: --fill-gaps requires --execute")
 	}
 
-	return opts.withStore(ctx, func(ctx context.Context, store evmkit.Journal) error {
+	return opts.withStore(ctx, func(ctx context.Context, store evmkit.Store) error {
 		if endpoint == "" {
 			return errors.New("journal repair: --rpc is required")
-		}
-
-		configuration := evmkit.WithJournal(store)
-		if atomicStore, ok := store.(evmkit.Store); ok {
-			configuration = evmkit.WithStore(atomicStore)
 		}
 
 		c, err := evmkit.NewFromConfig(ctx, evmkit.Config{
 			RPC:     []string{endpoint},
 			ChainID: opts.chainID,
-		}, configuration)
+		}, evmkit.WithStore(store))
 		if err != nil {
 			return err
 		}

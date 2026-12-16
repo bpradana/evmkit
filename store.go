@@ -13,8 +13,14 @@ import (
 // Store atomically prepares signed attempts for one chain. It coordinates
 // concurrent clients sharing the same store and retains completed operations.
 type Store interface {
-	Journal
-	JournalHistory
+	// Put records or updates a signed attempt.
+	Put(context.Context, Entry) error
+	// ByKey recovers the original attempt for an idempotency key.
+	ByKey(context.Context, common.Address, string) (Entry, bool, error)
+	// Open lists unresolved attempts.
+	Open(context.Context, common.Address) ([]Entry, error)
+	// ByNonce lists all attempts at a nonce, including finalized attempts.
+	ByNonce(context.Context, common.Address, uint64) ([]Entry, error)
 	ChainID() uint64
 	// Update serializes operations for from. It invokes prepare once with a
 	// consistent view of prior attempts and commits the returned entry before

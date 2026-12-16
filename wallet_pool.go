@@ -60,7 +60,7 @@ func (p *WalletPool) sendKeyed(ctx context.Context, tx Tx, o txOptions) *Pending
 	index := new(big.Int).SetBytes(hash)
 
 	i := int(index.Mod(index, big.NewInt(int64(len(p.wallets)))).Int64())
-	if c.cfg.Mode != "live" || o.sqlTx != nil {
+	if c.cfg.Mode != "live" {
 		return p.wallets[i].submit(ctx, tx, false, true, o)
 	}
 
@@ -129,15 +129,7 @@ func (w *Wallet) hasPoolKey(ctx context.Context, key string) (bool, error) {
 	}
 	defer state.unlock()
 
-	if err := state.checkTransaction(ctx, nil); err != nil {
-		return false, err
-	}
-
-	if state.blocked != nil && state.blocked.Key == key {
-		return true, nil
-	}
-
-	_, found, err := w.c.journal.ByKey(ctx, from, key)
+	_, found, err := w.c.store.ByKey(ctx, from, key)
 	if err != nil {
 		return false, journalError(err)
 	}

@@ -18,19 +18,26 @@ type failingJournal struct {
 	failed atomic.Bool
 }
 
-func (j *failingJournal) Put(ctx context.Context, e evmkit.Entry) error {
-	if !j.failed.Swap(true) {
-		return errors.New("durable write interrupted")
-	}
+func (j *failingJournal) Update(ctx context.Context, from common.Address, fn func(evmkit.AccountStore) (evmkit.Entry, error)) (evmkit.Entry, error) {
+	return j.MemoryJournal.Update(ctx, from, func(account evmkit.AccountStore) (evmkit.Entry, error) {
+		entry, err := fn(account)
+		if err != nil {
+			return evmkit.Entry{}, err
+		}
 
-	return j.MemoryJournal.Put(ctx, e)
+		if !j.failed.Swap(true) {
+			return evmkit.Entry{}, errors.Join(evmkit.ErrJournal, errors.New("durable write interrupted"))
+		}
+
+		return entry, nil
+	})
 }
 
 func TestFailedJournalWritePreventsBroadcast(t *testing.T) {
 	j := &failingJournal{
-		MemoryJournal: evmkit.NewMemoryJournal(),
+		MemoryJournal: evmkit.NewMemoryStore(1337),
 	}
-	chain := evmtest.New(t, evmkit.WithJournal(j))
+	chain := evmtest.New(t, evmkit.WithStore(j))
 	alice, bob := chain.Account("alice"), chain.Account("bob")
 	w := chain.Client().WithSigner(alice)
 	payment := evmkit.Tx{
@@ -39,13 +46,8 @@ func TestFailedJournalWritePreventsBroadcast(t *testing.T) {
 	}
 	p, pErr := w.Send(t.Context(), payment, evmkit.Key("durable"))
 
-	if p == nil {
-		t.Fatal(pErr)
-	}
-
-	hash, _ := p.Hash()
-	if !errors.Is(pErr, evmkit.ErrJournal) || hash == (common.Hash{}) {
-		t.Fatalf("pre-broadcast failure = %s, %v", hash, pErr)
+	if p != nil || !errors.Is(pErr, evmkit.ErrJournal) {
+		t.Fatalf("pre-broadcast failure = %v, %v", p, pErr)
 	}
 
 	if n, err := chain.Client().Nonce(t.Context(), alice.Address()); n != 0 || err != nil {
@@ -57,8 +59,8 @@ func TestFailedJournalWritePreventsBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, err := p.Hash(); got != hash || err != nil {
-		t.Fatalf("retry = %s, %v", got, err)
+	if p.Nonce() != 0 {
+		t.Fatalf("retry nonce = %d", p.Nonce())
 	}
 
 	chain.Mine(1)

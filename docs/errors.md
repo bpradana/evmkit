@@ -77,16 +77,6 @@ Create a new open client. Use the original journal for recovery.
 
 **Related.** [ErrUnavailable](#errunavailable), [ErrBroadcastUnknown](#errbroadcastunknown)
 
-## ErrCustomNonceManager
-
-**Typical cause.** Wallet.Repair was called on a wallet whose nonce reservations are managed externally.
-
-Reconcile the external allocator with the pending chain nonce and journal.
-
-**Retry.** After repairing the allocator.
-
-**Related.** [ErrNonceTooLow](#errnoncetoolow), [ErrNonceExhausted](#errnonceexhausted)
-
 ## ErrGasOverflow
 
 **Typical cause.** The estimate plus the wallet’s safety margin cannot fit in a uint64 gas limit.
@@ -147,16 +137,6 @@ Use a standard block tag, AtBlock, or AtHash.
 
 **Related.** [ErrNotFound](#errnotfound), [ErrInvalidRPCResponse](#errinvalidrpcresponse)
 
-## ErrInvalidConstructorArgs
-
-**Typical cause.** Deployment arguments were passed to Wallet.Deploy without ABI encoding.
-
-Use contract.Deploy or ABI-encode arguments before calling Wallet.DeployCode.
-
-**Retry.** After fixing the input.
-
-**Related.** [ErrMissingBytecode](#errmissingbytecode), [ErrReverted](#errreverted)
-
 ## ErrInvalidFees
 
 **Typical cause.** The request mixes legacy and EIP-1559 fees, sets the tip above the fee cap, or supplies a negative fee.
@@ -166,16 +146,6 @@ Use one fee model and keep the EIP-1559 cap at or above the tip.
 **Retry.** After fixing the fees.
 
 **Related.** [ErrMaxFeeExceeded](#errmaxfeeexceeded), [ErrUnderpriced](#errunderpriced)
-
-## ErrInvalidJournalTransaction
-
-**Typical cause.** InTx was used with Send or with a journal or nonce manager that cannot share the SQL transaction.
-
-Use Prepare with a transactional journal and local nonce allocation. Commit before broadcasting.
-
-**Retry.** After correcting the transaction boundary.
-
-**Related.** [ErrJournal](#errjournal), [ErrCustomNonceManager](#errcustomnoncemanager)
 
 ## ErrInvalidPrivateKey
 
@@ -314,7 +284,7 @@ Provide the contract creation bytecode and append ABI-encoded constructor argume
 
 **Retry.** After fixing the input.
 
-**Related.** [ErrInvalidConstructorArgs](#errinvalidconstructorargs), [ErrReverted](#errreverted)
+**Related.** [ErrReverted](#errreverted)
 
 ## ErrMissingGasLimit
 
@@ -374,7 +344,7 @@ Inspect the sender and journal. Use another funded account when the account nonc
 
 **Retry.** Stop using the exhausted nonce range.
 
-**Related.** [ErrNonceTooLow](#errnoncetoolow), [ErrCustomNonceManager](#errcustomnoncemanager)
+**Related.** [ErrNonceTooLow](#errnoncetoolow)
 
 ## ErrNonceMismatch
 
@@ -398,7 +368,7 @@ if errors.Is(err, evmkit.ErrNonceMismatch) {
 
 **Typical cause.** A different attempt or a concurrent sender already consumed the nonce.
 
-Reconcile the signed hash and pending nonce. Coordinate shared senders with nonce/redis. Give WalletPool a stable signer set.
+Reconcile the signed hash and pending nonce. Coordinate shared senders with a single durable store. Give WalletPool a stable signer set.
 
 **Retry.** Look up the original outcome before signing again.
 

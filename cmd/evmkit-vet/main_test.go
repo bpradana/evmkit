@@ -240,15 +240,12 @@ type Wallet struct{}
 type Tx struct{}
 type WaitOption func()
 func (*Pending) Wait(any, ...WaitOption) {}
-func (*Pending) Err() error { return nil }
-func (*Wallet) Send(any, Tx) *Pending { return nil }
+func (*Wallet) Send(any, Tx) (*Pending, error) { return nil, nil }
 func Confirmations(int) WaitOption { return nil }
 func run(w *Wallet) {
-	p := w.Send(nil, Tx{})
-	_ = p.Err()
-	w.Send(nil, Tx{}).Wait(nil)
-	w.Send(nil, Tx{}).Wait(nil, Confirmations(2))
-	_ = w.Send(nil, Tx{}).Err()
+	p, _ := w.Send(nil, Tx{})
+	p.Wait(nil)
+	p.Wait(nil, Confirmations(2))
 }
 `
 
@@ -270,10 +267,10 @@ func run(w *Wallet) {
 		t.Fatal(err)
 	}
 
-	requireWaitPolicy, requirePendingTracking = true, true
+	requireWaitPolicy = true
 
 	t.Cleanup(func() {
-		requireWaitPolicy, requirePendingTracking = false, false
+		requireWaitPolicy = false
 	})
 
 	var messages []string
@@ -292,7 +289,7 @@ func run(w *Wallet) {
 		t.Fatal(err)
 	}
 
-	if len(messages) != 3 {
+	if len(messages) != 1 {
 		t.Fatalf("diagnostics = %v", messages)
 	}
 }

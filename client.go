@@ -48,7 +48,6 @@ type Client struct {
 	ensCache     sync.Map
 	accounts     sync.Map
 	poolKeys     sync.Map
-	warnMemory   sync.Once
 	customErrors sync.Map
 	batcher      *autoBatcher
 }
@@ -118,16 +117,10 @@ func connect(ctx context.Context, s settings) (*Client, error) {
 	}
 
 	if c.cfg.Mode == "live" {
-		switch {
-		case c.store != nil && c.store.ChainID() != c.chain.ID:
+		if c.store == nil {
+			c.store = NewMemoryStore(c.chain.ID)
+		} else if c.store.ChainID() != c.chain.ID {
 			return nil, errors.Join(ErrWrongChain, c.Close())
-		case c.store != nil:
-			c.journal = c.store
-		case c.journal == nil && c.nonce == nil:
-			memory := NewMemoryStore(c.chain.ID)
-			c.store, c.journal = memory, memory
-		case c.journal == nil:
-			c.journal = NewMemoryJournal()
 		}
 	}
 

@@ -6,7 +6,7 @@ This guide ties together the network settings, transaction journal, and applicat
 
 1. Choose a chain preset and verify each endpoint with `evmkit doctor`. Use a provider capable of the historical queries and finalized tags your application requires.
 2. Create a dedicated signer for the integration. Start with one active sender per signing account. Configure the application’s expected chain ID and record the signer address when starting.
-3. Create a durable journal and set a fee ceiling appropriate to the chain and application. Decide how long callers may wait and what confirmation policy permits an external side effect.
+3. Configure a [durable transaction store](storage.md) and set a fee ceiling appropriate to the chain and application. Decide how long callers may wait and what confirmation policy permits an external side effect.
 4. Before moving value, exercise the full flow on a testnet and use the local test chain to reproduce lost RPC responses and reverts.
 
 | Record | Examples |
@@ -35,6 +35,6 @@ Use `Client.Config()` for effective client settings. Enable structured logging w
 
 For an uncertain broadcast, check the journal and wait on the existing hash. Reuse its payment key when retrying that same action. For a nonce backlog, inspect the journal before running `Wallet.Repair`. When a network transaction and a business record disagree, resolve the chain outcome before allocating another payment.
 
-Use the [error reference](errors.md) to classify failures, [journal recovery](journals.md#recover-after-an-interruption) for interrupted sends, and [event checkpoints](events.md#save-a-checkpoint) for consumers. For the tested release boundaries, see [implementation status](status.md).
+Use the [error reference](errors.md) to classify failures, [transaction recovery](recovery.md) for interrupted sends, and [event checkpoints](events.md#save-a-checkpoint) for consumers. For the tested release boundaries, see [implementation status](status.md).
 
 **Next** · [Production checklist](production.md)

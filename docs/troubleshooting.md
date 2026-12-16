@@ -15,7 +15,7 @@ Start with the signed hash and the sender’s nonce. If the transaction is pendi
 
 ## A crash left a nonce gap
 
-Restore the journal and bring up one sender worker first. Recover each open operation from its saved key. With the default local allocator, `Wallet.Repair` resends saved transactions and can fill an actual gap with a self-transfer that costs gas. Investigate gaps before running repair when another process may have submitted transactions from the same account. With a custom nonce manager, reconcile its reservations and the journal using the manager’s own recovery process. [Durable journals](journals.md)
+Restore the transaction store and bring up one sender worker first. Recover open operations by their saved keys. Use `PlanRepair` to inspect gaps and `Repair` to rebroadcast saved transactions. A self-transfer to fill a gap costs gas and requires `FillNonceGaps`. Investigate external transactions and prior reservations before authorizing one. [Transaction recovery](recovery.md)
 
 ## A provider returns 429
 

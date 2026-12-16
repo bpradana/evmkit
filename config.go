@@ -38,7 +38,6 @@ type Config struct {
 	Confirmations  uint64        `json:"confirmations" yaml:"confirmations" env:"EVM_CONFIRMATIONS"`
 	Gas            GasConfig     `json:"gas" yaml:"gas"`
 	Simulate       *bool         `json:"simulate" yaml:"simulate" env:"EVM_SIMULATE"`
-	Journal        string        `json:"journal" yaml:"journal" env:"EVM_JOURNAL"`
 	Mode           string        `json:"mode" yaml:"mode" env:"EVM_MODE"`
 	RevertTrace    bool          `json:"revert_trace" yaml:"revert_trace" env:"EVM_REVERT_TRACE"`
 	AutoBatch      bool          `json:"auto_batch" yaml:"auto_batch" env:"EVM_AUTO_BATCH"`
@@ -52,21 +51,12 @@ func (c Config) String() string {
 		endpoints[i] = redactURL(endpoint)
 	}
 
-	return fmt.Sprintf("chain=%d rpc=%v ws=%s routing=%s timeout=%s retries=%d rate_limit=%g confirmations=%d mode=%s journal=%s ens_rpc=%s", c.ChainID, endpoints, redactURL(c.WebSocket), c.Routing, c.Timeout, c.MaxRetries, c.RateLimit, c.Confirmations, c.Mode, journalLabel(c.Journal), redactURL(c.ENSRPC))
+	return fmt.Sprintf("chain=%d rpc=%v ws=%s routing=%s timeout=%s retries=%d rate_limit=%g confirmations=%d mode=%s ens_rpc=%s", c.ChainID, endpoints, redactURL(c.WebSocket), c.Routing, c.Timeout, c.MaxRetries, c.RateLimit, c.Confirmations, c.Mode, redactURL(c.ENSRPC))
 }
 
 // GoString applies the same redaction when formatting with %#v.
 func (c Config) GoString() string {
 	return c.String()
-}
-
-func journalLabel(s string) string {
-	switch s {
-	case "", "memory", "custom":
-		return s
-	}
-
-	return redactURL(s)
 }
 
 func redactURL(s string) string {
@@ -89,8 +79,6 @@ type settings struct {
 	logger    *slog.Logger
 	transport Transport
 	gas       GasStrategy
-	nonce     NonceManager
-	journal   Journal
 	store     Store
 	cache     Cache
 	ens       *Client
@@ -273,31 +261,11 @@ func WithGasStrategy(g GasStrategy) Option {
 	}
 }
 
-// WithNonceManager replaces local nonce allocation.
-//
-// WithStore provides coordinated nonce and transaction persistence.
-func WithNonceManager(m NonceManager) Option {
-	return func(s *settings) {
-		s.nonce = m
-	}
-}
-
-// WithJournal installs a legacy transaction journal.
-//
-// Use WithStore with an atomic transaction store for new deployments.
-func WithJournal(j Journal) Option {
-	return func(s *settings) {
-		s.journal = j
-		s.Journal = "custom"
-	}
-}
-
 // WithStore supplies an atomic transaction store. The caller owns its
-// database or other connections. Use WithStore on its own for transaction storage.
+// database or other connections.
 func WithStore(store Store) Option {
 	return func(s *settings) {
 		s.store = store
-		s.Journal = "custom"
 	}
 }
 
@@ -419,10 +387,6 @@ func newConfigured(ctx context.Context, cfg Config, env bool, opts []Option) (*C
 		s.Mode = "live"
 	}
 
-	if s.Journal == "" {
-		s.Journal = "memory"
-	}
-
 	if s.Gas.Strategy == "" {
 		s.Gas.Strategy = "auto"
 	}
@@ -475,12 +439,6 @@ func newConfigured(ctx context.Context, cfg Config, env bool, opts []Option) (*C
 	presetConfirmations := s.Confirmations == math.MaxUint64
 	if presetConfirmations {
 		s.Confirmations = max(1, s.chain.Confirmations)
-	}
-
-	if s.store != nil && (s.journal != nil || s.nonce != nil) {
-		return nil, &ConfigError{
-			Problems: []string{"WithStore cannot be combined with WithJournal or WithNonceManager"},
-		}
 	}
 
 	if s.RPCConcurrency == 0 {
@@ -563,7 +521,6 @@ func (s *settings) loadEnv(prefix string, e *ConfigError) {
 	simulate := *s.Simulate
 	boolean("SIMULATE", &simulate)
 	s.Simulate = &simulate
-	str("JOURNAL", &s.Journal)
 	str("MODE", &s.Mode)
 	boolean("REVERT_TRACE", &s.RevertTrace)
 	boolean("AUTO_BATCH", &s.AutoBatch)
@@ -609,7 +566,6 @@ func (s settings) validate(e *ConfigError) error {
 	check(s.RPCConcurrency > 0, "rpc_concurrency: must be positive")
 	check(s.Confirmations >= 1, "confirmations: must be >= 1")
 	check(s.Mode == "live" || s.Mode == "read_only" || s.Mode == "dry_run", "mode: expected live, read_only, or dry_run")
-	check(s.Journal == "memory" || s.journal != nil || s.store != nil, "journal: configure durable stores with WithStore or WithJournal")
 	check(s.Gas.Strategy == "auto" || s.gas != nil, "gas.strategy: configure a custom strategy with WithGasStrategy")
 
 	if s.Gas.MaxFee != "" {

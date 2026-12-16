@@ -114,7 +114,7 @@ func (c *Client) SendTransaction(ctx context.Context, tx *types.Transaction) err
 
 	return (&Wallet{
 		c: c,
-	}).sendRaw(ctx, tx, from).Err()
+	}).sendRaw(ctx, tx, from).err
 }
 
 // FilterLogs queries Ethereum logs using the supplied bounds and topics.

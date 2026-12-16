@@ -103,7 +103,7 @@ The [payments example](docs/examples/payments/payment_test.go) also tests recove
 ## Use a durable store
 
 For a production sender, run the SQL adapter migration and pass the resulting
-PostgreSQL store to `evmkit.WithStore`. The application can keep the same
+PostgreSQL or MySQL store to `evmkit.WithStore`. The application can keep the same
 wallet code as in the local example. Persist a stable business key and pass it
 as `evmkit.Key(id)` so a restart or lost RPC response can recover the same
 transaction. [Storage setup](docs/storage.md) · [Transaction recovery](docs/recovery.md)

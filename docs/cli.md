@@ -52,9 +52,11 @@ The output includes the sender, recipient, nonce, value in wei, and pending stat
 
 ## Inspect or repair a transaction store
 
-Set `EVM_JOURNAL` to the PostgreSQL or Redis URL. The CLI expects an already
-migrated PostgreSQL store. For Redis, set the same prefix as the application.
-Keep credentials in the environment.
+Set `EVM_JOURNAL` to a PostgreSQL or MySQL URL for an already migrated store.
+MySQL URLs use the form `mysql://user:password@host:3306/database`. Percent-encode
+reserved characters in credentials. MySQL TLS verifies the server by default.
+For a disposable local server, append `?tls=false` if needed. Keep credentials
+in the environment.
 
 ```sh
 evmkit journal ls --chain-id 84532 --from "$SENDER"
@@ -91,7 +93,7 @@ Directory generation searches for JSON artifacts with ABI arrays and derives one
 For reproducible generation, place this directive in the package that owns the bindings and pin the CLI module version your project uses.
 
 ```go
-//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.4.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
+//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.5.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
 ```
 
 Native bindings include method NatSpec notices when the artifact provides them. Events with indexed fields also have a typed `FilteredEvents` method. Pass a slice of accepted values for each field, or nil for a wildcard.
@@ -155,9 +157,9 @@ Install the analyzer with `go install github.com/bpradana/evmkit/cmd/evmkit-vet@
 
 ```sh
 go vet -vettool="$(command -v evmkit-vet)" \
-  -settlement.require-wait-policy -settlement.require-tracking ./...
+  -settlement.require-wait-policy ./...
 ```
 
-The optional settlement checks require an explicit policy when `Wait` has no options and flag pending values whose only visible use is checking `Err`. They use local syntax and types, so options and settlement handled by other functions may require a project-specific convention.
+The optional settlement check requires an explicit policy when `Wait` uses the chain default. It analyzes local syntax and types, so a policy supplied by another function may need a project-specific convention.
 
 **Next** · [Contracts and bindings](contracts.md)

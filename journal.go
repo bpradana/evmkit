@@ -3,7 +3,6 @@ package evmkit
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"fmt"
 	"math"
 	"slices"
@@ -54,36 +53,6 @@ type Settlement struct {
 	FinalizedAt time.Time
 }
 
-// Journal persists signed transactions. Put must complete before any broadcast.
-// Implementations must preserve entries keyed by chain, sender, and hash,
-// and return the original keyed payment from ByKey.
-type Journal interface {
-	Put(context.Context, Entry) error
-	ByKey(context.Context, common.Address, string) (Entry, bool, error)
-	Open(context.Context, common.Address) ([]Entry, error)
-}
-
-// JournalHistory optionally exposes finalized and superseded attempts for a nonce.
-// Wait uses this to find a winning replacement even after a process restart.
-type JournalHistory interface {
-	ByNonce(context.Context, common.Address, uint64) ([]Entry, error)
-}
-
-// TransactionalJournal supports storing prepared bytes in an application's SQL
-// transaction for atomic commit with its business state.
-type TransactionalJournal interface {
-	PutInTx(context.Context, *sql.Tx, Entry) error
-	ByKeyInTx(context.Context, *sql.Tx, common.Address, string) (Entry, bool, error)
-	OpenInTx(context.Context, *sql.Tx, common.Address) ([]Entry, error)
-}
-
-// NonceManager allocates and completes nonce reservations. Done(false) means
-// no signed bytes exist, so a reservation can be released.
-type NonceManager interface {
-	Next(context.Context, common.Address) (uint64, error)
-	Done(common.Address, uint64, bool)
-}
-
 type memoryEntryID struct {
 	chain uint64
 	hash  common.Hash
@@ -103,11 +72,6 @@ type MemoryJournal struct {
 	gates    sync.Map
 	mu       sync.RWMutex
 	accounts map[common.Address]*memoryAccount
-}
-
-// NewMemoryJournal creates an empty in-process journal.
-func NewMemoryJournal() *MemoryJournal {
-	return &MemoryJournal{}
 }
 
 // Put records or updates a transaction and checks idempotency conflicts.

@@ -32,16 +32,10 @@ const (
 	ErrUnsupportedReplacement = ErrorCode("this transaction type cannot be replaced by Wallet")
 	// ErrNonceExhausted reports an exhausted account or journal nonce.
 	ErrNonceExhausted = ErrorCode("nonce exhausted")
-	// ErrCustomNonceManager reports a repair that requires a custom nonce manager.
-	ErrCustomNonceManager = ErrorCode("repair the custom nonce manager before resuming sends")
 	// ErrMissingBytecode reports empty contract initialization code.
 	ErrMissingBytecode = ErrorCode("contract bytecode is empty")
-	// ErrInvalidConstructorArgs reports constructor arguments that require ABI encoding.
-	ErrInvalidConstructorArgs = ErrorCode("ABI-pack constructor arguments before Deploy")
 	// ErrInvalidValue reports a transaction value outside uint256.
 	ErrInvalidValue = ErrorCode("value must fit uint256")
-	// ErrInvalidJournalTransaction reports an unsupported use of a journal SQL transaction.
-	ErrInvalidJournalTransaction = ErrorCode("InTx requires Prepare, a transactional journal, and local nonce allocation")
 	// ErrInvalidPrivateKey reports an unavailable or invalid private key.
 	ErrInvalidPrivateKey = ErrorCode("invalid private key")
 	// ErrSignerChangedTransaction reports a signer that changed a transaction’s payload or chain.
@@ -185,30 +179,15 @@ var errorGuidance = map[ErrorCode]ErrorGuidance{
 		Retry:   "Stop using the exhausted nonce range.",
 		DocsURL: errorReference + "errnonceexhausted",
 	},
-	ErrCustomNonceManager: {
-		Hint:    "Reconcile the external allocator with the pending chain nonce and journal.",
-		Retry:   "After repairing the allocator.",
-		DocsURL: errorReference + "errcustomnoncemanager",
-	},
 	ErrMissingBytecode: {
 		Hint:    "Provide the contract creation bytecode and append ABI-encoded constructor arguments.",
 		Retry:   "After fixing the input.",
 		DocsURL: errorReference + "errmissingbytecode",
 	},
-	ErrInvalidConstructorArgs: {
-		Hint:    "Use contract.Deploy or ABI-encode arguments before calling Wallet.DeployCode.",
-		Retry:   "After fixing the input.",
-		DocsURL: errorReference + "errinvalidconstructorargs",
-	},
 	ErrInvalidValue: {
 		Hint:    "Use a non-negative value that fits uint256.",
 		Retry:   "After fixing the input.",
 		DocsURL: errorReference + "errinvalidvalue",
-	},
-	ErrInvalidJournalTransaction: {
-		Hint:    "Use Prepare with a transactional journal and local nonce allocation. Commit before broadcasting.",
-		Retry:   "After correcting the transaction boundary.",
-		DocsURL: errorReference + "errinvalidjournaltransaction",
 	},
 	ErrInvalidPrivateKey: {
 		Hint:    "Check that the signer key is configured as 32 hexadecimal bytes. Keep key material out of logs.",

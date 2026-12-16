@@ -16,7 +16,7 @@ Use Go 1.26 or newer for the redesigned SDK and CLI.
 - Generate native bindings again. They now expose one binding with typed calls,
   wallet parameters on writes, typed errors and event iterators. Constructor
   deployment returns the binding, pending attempt and error.
-- For existing PostgreSQL or SQLite data, stop legacy writers, run the explicit
+- For existing PostgreSQL, MySQL or SQLite data, stop legacy writers, run the explicit
   migration and switch to WithStore. The adapter preserves historical keys and
   attempts. [Storage migration](storage.md)
 
@@ -52,19 +52,33 @@ return nil
 
 ## Optional modules
 
-The CLI, signer helpers, and persistence adapters publish independently of the core module. Install the desired module at a compatible release tag. The CLI and signer keep their import paths. Redis and SQL constructors use the following packages.
+The CLI, signer helpers and SQL adapter publish independently of the core
+module. Install compatible release tags. The SQL adapter remains at
+`github.com/bpradana/evmkit/journal/sql`. Use `sqljournal.NewPostgreSQL`,
+`sqljournal.NewMySQL` or `sqljournal.New(db, sqljournal.SQLite, chainID)`.
 
-| Previous API | Package | Constructor |
-| --- | --- | --- |
-| `journal.Redis` | `github.com/bpradana/evmkit/journal/redis` | `redisjournal.New` |
-| `nonce.Redis` | `github.com/bpradana/evmkit/nonce/redis` | `redisnonce.New` |
-| `journal.SQL` | `github.com/bpradana/evmkit/journal/sql` | `sqljournal.New` |
+## Removed compatibility APIs
 
-Existing stores retain the same data format.
+| Removed | Migration |
+| --- | --- |
+| `WithNonceManager`, `WithJournal`, `NonceManager`, `Journal`, `JournalHistory`, standalone `nonce` package | Use the default store or pass a shared `Store` with `WithStore`. |
+| `NewMemoryJournal` | Use `NewMemoryStore(chainID)`. |
+| `InTx`, `TransactionalJournal`, `PutInTx`, `ByKeyInTx`, `OpenInTx` | Use the store-owned preparation transaction and record business intent through an [application outbox](storage.md#application-outbox). |
+| `Wallet.Deploy`, `Pending.Err` | Use `Wallet.DeployCode` or `contract.Deploy` and handle the error returned by the write method. |
+| Redis adapters and CLI `--prefix` | Move to PostgreSQL or MySQL. The CLI reads a SQL URL from `EVM_JOURNAL` or `--store`. |
+
+Pass persistence explicitly through `WithStore`. Remove the old SDK `journal`
+configuration field. The CLI still reads `EVM_JOURNAL`.
+
+Before moving from Redis, stop the writers and resolve pending or unknown
+attempts against the original Redis state and the chain. Preserve the operation
+keys and signed history needed to recover payments. This release does not
+provide an automatic Redis importer. Keep old retries disabled until their
+operations are accounted for on the new system.
 
 `Client.Nonce` and `Client.Code` now accept `...BlockRef`. Calls without a selector still read pending nonce and latest code. Update any interfaces that declare either method to include the variadic argument.
 
-Use `Wallet.DeployCode` when you already have initialization code. `Wallet.Deploy` remains available for existing callers. Use `c.Method(...).Send(...)` or the existing `contract.Write` when submitting an ABI-backed method.
+Use `Wallet.DeployCode` when you already have initialization code. Use `c.Method(...).Send(...)` or the existing `contract.Write` when submitting an ABI-backed method.
 
 Regenerate existing native bindings to get `common.Address` for ABI addresses, including `[]common.Address` for address arrays. Update handwritten interfaces that used the former array types.
 

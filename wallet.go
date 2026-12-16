@@ -2,16 +2,16 @@ package evmkit
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// Tx describes a transaction. Use Wallet.Deploy for contract creation.
+// Tx describes a transaction. Use Wallet.DeployCode for contract creation.
 type Tx struct {
 	To             common.Address
 	Value          *big.Int
@@ -50,12 +50,7 @@ type Wallet struct {
 	signer Signer
 }
 type accountState struct {
-	gate             chan struct{}
-	next             uint64
-	initialized      bool
-	blocked          *Entry
-	blockedBroadcast bool
-	preparing        *sql.Tx
+	gate chan struct{}
 }
 
 func (c *Client) account(from common.Address) *accountState {
@@ -105,7 +100,6 @@ func (w *Wallet) Address() common.Address {
 }
 
 type txOptions struct {
-	sqlTx           *sql.Tx
 	key             string
 	nonce           *uint64
 	gas             GasStrategy
@@ -186,14 +180,6 @@ func BroadcastAll() TxOption {
 	}
 }
 
-// InTx stores a prepared transaction within an application's SQL transaction.
-// Commit before sending the signed bytes. InTx is valid only on Prepare.
-func InTx(tx *sql.Tx) TxOption {
-	return func(o *txOptions) {
-		o.sqlTx = tx
-	}
-}
-
 func options(opts []TxOption) txOptions {
 	var o txOptions
 	for _, opt := range opts {
@@ -239,37 +225,6 @@ func (w *Wallet) SendAndWait(ctx context.Context, tx Tx, opts ...TxOption) (*Rec
 	}
 
 	return receipt, err
-}
-
-// Deploy submits bytecode with optional pre-encoded ABI constructor arguments.
-//
-// Deprecated: use DeployCode to pass initialization code and transaction options
-// separately, or contract.Deploy to encode ABI constructor arguments.
-func (w *Wallet) Deploy(ctx context.Context, bytecode []byte, args ...any) (*Pending, error) {
-	if w.c.cfg.Mode == "read_only" {
-		return nil, ErrReadOnly
-	}
-
-	if len(bytecode) == 0 {
-		return nil, ErrMissingBytecode
-	}
-
-	data := append([]byte(nil), bytecode...)
-
-	var opts []TxOption
-
-	for _, arg := range args {
-		switch value := arg.(type) {
-		case []byte:
-			data = append(data, value...)
-		case TxOption:
-			opts = append(opts, value)
-		default:
-			return nil, ErrInvalidConstructorArgs
-		}
-	}
-
-	return w.DeployCode(ctx, data, opts...)
 }
 
 // DeployCode submits contract initialization code, including any ABI-encoded
@@ -335,23 +290,6 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 
 	dry := w.c.cfg.Mode == "dry_run"
 
-	var inTx TransactionalJournal
-
-	if o.sqlTx != nil {
-		var ok bool
-
-		inTx, ok = w.c.journal.(TransactionalJournal)
-		if broadcast || dry || !ok || w.c.nonce != nil || w.c.store != nil {
-			return fail(ErrInvalidJournalTransaction)
-		}
-	}
-
-	if !dry {
-		if err = state.checkTransaction(ctx, o.sqlTx); err != nil {
-			return fail(err)
-		}
-	}
-
 	if o.delegate != nil && (deploy || tx.isTyped() || tx.MaxFeePerBlobGas != nil || tx.GasPrice != nil || o.legacy) {
 		return fail(ErrInvalidTypedTx)
 	}
@@ -361,24 +299,8 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		return fail(err)
 	}
 
-	if !dry && w.c.store == nil {
-		if err = w.flushBlocked(ctx, state, broadcast); err != nil {
-			return fail(err)
-		}
-	}
-
 	if !dry && o.key != "" {
-		var (
-			e     Entry
-			found bool
-		)
-
-		if inTx != nil {
-			e, found, err = inTx.ByKeyInTx(ctx, o.sqlTx, from, o.key)
-		} else {
-			e, found, err = w.c.journal.ByKey(ctx, from, o.key)
-		}
-
+		e, found, err := w.c.store.ByKey(ctx, from, o.key)
 		if err != nil {
 			return fail(journalError(err))
 		}
@@ -478,7 +400,7 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 
 	if o.delegate == nil {
 		if err := preflight(); err != nil {
-			if !dry && w.c.store != nil && o.key != "" {
+			if !dry && o.key != "" {
 				return w.recoverAfterPreflight(ctx, from, identity, o, broadcast, err)
 			}
 
@@ -486,85 +408,45 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 		}
 	}
 
-	if !dry && w.c.store != nil {
+	if !dry {
 		p = w.prepareStored(ctx, from, identity, o, broadcast, build)
 		if p.err != nil && (!errors.Is(p.err, ErrUnderpriced) || errors.Is(p.err, ErrBroadcastUnknown) || errors.Is(p.err, ErrJournal)) {
 			return p
 		}
 
-		return w.bumpUnderpriced(ctx, p, state, o.all)
+		return w.bumpUnderpriced(ctx, p, o.all)
 	}
 
-	nonce, managed, err := w.reserve(ctx, state, from, o, dry, false)
-	if err != nil {
-		return fail(err)
+	var nonce uint64
+	if o.nonce == nil {
+		nonce, err = w.c.Nonce(ctx, from)
+		if err != nil {
+			return fail(err)
+		}
+	} else {
+		nonce = *o.nonce
+	}
+
+	if nonce == math.MaxUint64 {
+		return fail(ErrNonceExhausted)
 	}
 
 	p.tx, err = build(nonce)
-	if managed {
-		signed := err == nil
-		defer func() {
-			w.c.nonce.Done(from, nonce, signed)
-		}()
-	}
-
 	if err != nil {
 		return fail(err)
 	}
 
-	if dry {
-		p.dry = true
-		if w.c.logger != nil {
-			w.c.logger.Info("evmkit dry-run transaction signed", "hash", p.tx.Hash())
-		}
-
-		return p
-	}
-
-	if nonce >= state.next {
-		state.next = nonce + 1
-	}
-
-	p.entry, err = w.entry(p.tx, identity, o.key)
-	if err != nil {
-		return fail(err)
-	}
-
-	if inTx != nil {
-		state.preparing = o.sqlTx
-		if err = inTx.PutInTx(ctx, o.sqlTx, p.entry); err != nil {
-			return fail(journalError(err))
-		}
-
-		return p
-	}
-
-	if err = w.persist(ctx, state, p.entry, broadcast); err != nil {
-		return fail(err)
-	}
-
-	if broadcast {
-		if w.c.cfg.Journal == "memory" && !w.c.chain.Testnet && w.c.logger != nil {
-			w.c.warnMemory.Do(func() {
-				w.c.logger.Warn("send journal is in memory; a crash during Send can cause a duplicate payment if your app retries. See WithJournal.")
-			})
-		}
-
-		p.err = w.broadcast(ctx, p, o.all)
-
-		if len(tx.AuthorizationList) > 0 {
-			state.initialized = false
-		}
-
-		return w.bumpUnderpriced(ctx, p, state, o.all)
+	p.dry = true
+	if w.c.logger != nil {
+		w.c.logger.Info("evmkit dry-run transaction signed", "hash", p.tx.Hash())
 	}
 
 	return p
 }
 
-func (w *Wallet) bumpUnderpriced(ctx context.Context, p *Pending, state *accountState, all bool) *Pending {
+func (w *Wallet) bumpUnderpriced(ctx context.Context, p *Pending, all bool) *Pending {
 	for i := 0; errors.Is(p.err, ErrUnderpriced) && !errors.Is(p.err, ErrBroadcastUnknown) && i < w.c.cfg.Gas.MaxBumps; i++ {
-		next, err := p.replaceLocked(ctx, state, false, bumpOptions{
+		next, err := p.replaceLocked(ctx, false, bumpOptions{
 			percent: w.c.cfg.Gas.FeeBump,
 			all:     all,
 		})

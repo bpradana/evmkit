@@ -42,7 +42,32 @@ acknowledged commit. Fence the old primary and verify the new primary's
 transaction history before restarting senders after failover. Client.Close
 leaves the application-owned pool open.
 
-## SQLite and existing adapters
+## MySQL
+
+Use MySQL 8.4 with InnoDB and supply an application-owned `*sql.DB` connected
+to the writable primary. Use `innodb_flush_log_at_trx_commit=1` for durable
+commit acknowledgments. If binary logging is enabled, use `sync_binlog=1`.
+Validate replication durability and fence a former primary before resuming
+senders after failover.
+
+<!-- go:check (ctx context.Context, db *sql.DB, rpcURL string) (*evmkit.Client, error) -->
+```go
+chain := chains.Ethereum()
+store := sqljournal.NewMySQL(db, chain.ID)
+if err := store.Migrate(ctx); err != nil {
+	return nil, err
+}
+
+return evmkit.Dial(ctx, rpcURL, evmkit.WithChain(chain), evmkit.WithStore(store))
+```
+
+MySQL serializes preparation for each chain and sender using an InnoDB row
+lock. All processes that share the signer must use the same database. Recover
+uncertain commits on the primary by the original key, or by the nonce and
+hash from `*evmkit.CommitError`. MariaDB and MySQL versions older than 8.4
+are outside the tested support scope.
+
+## SQLite
 
 Use `sqljournal.New(db, sqljournal.SQLite, chainID)`, run the same explicit
 migration, and pass the resulting store to `WithStore`. SQLite serializes
@@ -50,18 +75,24 @@ database writers, including writers for other senders. Configure a busy
 timeout and full synchronous writes in the driver and use a persistent file on a local filesystem.
 For a private `:memory:` database, use one database connection or configure
 the driver's shared-memory URI. Keep all replicas that share a signer on the
-same database. Use PostgreSQL for multi-host coordination.
+same database. Use PostgreSQL or MySQL for multi-host coordination.
 
-For existing PostgreSQL or SQLite journals, pause every writer, take a backup,
-run `Migrate`, and change the wallet configuration to `WithStore`. The store
-reuses `evmkit_entries`, including signed bytes, keys and replacement links.
+## Migrate SQL stores
+
+For existing PostgreSQL, MySQL or SQLite journals, pause every writer, take a
+backup, run `Migrate`, and change the wallet configuration to `WithStore`.
+The store reuses `evmkit_entries`, including signed bytes, keys and replacement
+links. MySQL requires both tables to use InnoDB. If a legacy table uses
+another engine, convert it while writers are paused before restarting.
 Resolve historical nonce collisions or gaps before enabling new writers.
-Coordinating and legacy writers must never share a signer simultaneously.
 
-Redis and MySQL remain available through the legacy APIs. The Redis nonce and
-journal adapters have separate durability boundaries. Run a single active
-sender per account on legacy storage and reconcile after failure. For
-multi-replica sending, migrate to the atomic PostgreSQL store. [Legacy adapter configuration](journals.md)
+## Application outbox
+
+Commit your business state, immutable payment inputs and operation key to an
+outbox in the same application database transaction. After that transaction
+commits, have a worker call `wallet.Send` with the stored key and payload.
+On a retry, reuse that key and reconcile the original attempt. Treat business
+settlement as a separate application state change.
 
 The stores retain finalized keys by default. Deleting key history removes
 retry protection. Deleting nonce history can remove the local allocation

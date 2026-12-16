@@ -1,6 +1,6 @@
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
-PACKAGES := ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/redis/... ./journal/sql/... ./nonce/redis/... ./signer/...
+PACKAGES := ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/sql/... ./signer/...
 
 .PHONY: check test lint vet gen-check
 

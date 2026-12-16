@@ -28,14 +28,14 @@ func TestJournalValidatesAndRedactsStoreURL(t *testing.T) {
 		},
 		{
 			[]string{"ls", "--store", "http://user:secret@invalid", "--chain-id", "1"},
-			"redis://",
+			"mysql://",
 		},
 		{
-			[]string{"ls", "--store", "redis://localhost", "--chain-id", "1", "--from", "0x1"},
+			[]string{"ls", "--store", "mysql://test@localhost/test", "--chain-id", "1", "--from", "0x1"},
 			"invalid address",
 		},
 		{
-			[]string{"repair", "--store", "redis://localhost", "--chain-id", "1", "--rpc", ""},
+			[]string{"repair", "--store", "mysql://test@localhost/test", "--chain-id", "1", "--rpc", ""},
 			"--rpc is required",
 		},
 	} {
@@ -44,6 +44,68 @@ func TestJournalValidatesAndRedactsStoreURL(t *testing.T) {
 			t.Errorf("manageJournal(%v) = %v", tc.args, err)
 		}
 	}
+}
+
+func TestMySQLJournalConfig(t *testing.T) {
+	config, err := mysqlJournalConfig("mysql://writer:pass%40word@[::1]/payments")
+	if err != nil || config.User != "writer" || config.Passwd != "pass@word" ||
+		config.Addr != "[::1]:3306" || config.DBName != "payments" || config.TLSConfig != "true" {
+		t.Fatal("failed to preserve connection options with verified TLS")
+	}
+
+	for _, raw := range []string{
+		"mysql://writer:secret@localhost",
+		"mysql://writer:secret@localhost/payments?tls=skip-verify",
+		"mysql://writer:secret@localhost/payments?tls=true&tls=false",
+		"mysql://writer:secret@localhost/payments?allowCleartextPasswords=true",
+	} {
+		if _, err := mysqlJournalConfig(raw); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("invalid MySQL store URL error = %v", err)
+		}
+	}
+}
+
+func TestJournalListsMySQLAttempts(t *testing.T) {
+	raw := os.Getenv("EVM_TEST_MYSQL_URL")
+	if raw == "" {
+		t.Skip("set EVM_TEST_MYSQL_URL to a MySQL URL for the CLI integration test")
+	}
+
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal("invalid MySQL test URL")
+	}
+
+	admin, _, err := openJournalDatabase(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = admin.Close()
+	})
+
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	schema := fmt.Sprintf("evmkit_cli_%x", suffix)
+	if _, err := admin.ExecContext(t.Context(), "CREATE DATABASE "+schema); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if _, err := admin.ExecContext(ctx, "DROP DATABASE "+schema); err != nil {
+			t.Error(err)
+		}
+	})
+
+	u.Path = "/" + schema
+	assertJournalListsAttempts(t, u.String())
 }
 
 func TestJournalListsPostgreSQLAttempts(t *testing.T) {
@@ -91,7 +153,15 @@ func TestJournalListsPostgreSQLAttempts(t *testing.T) {
 	query.Set("search_path", schema)
 	u.RawQuery = query.Encode()
 
-	db, err := sql.Open("postgres", u.String())
+	assertJournalListsAttempts(t, u.String())
+}
+
+func assertJournalListsAttempts(t *testing.T, storeURL string) {
+	t.Helper()
+
+	ctx := t.Context()
+
+	db, dialect, err := openJournalDatabase(storeURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +170,7 @@ func TestJournalListsPostgreSQLAttempts(t *testing.T) {
 		_ = db.Close()
 	})
 
-	store := sqljournal.NewPostgreSQL(db, 1)
+	store := sqljournal.New(db, dialect, 1)
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +193,7 @@ func TestJournalListsPostgreSQLAttempts(t *testing.T) {
 
 	cmd := newJournalCommand()
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"ls", "--store", u.String(), "--chain-id", "1", "--from", sender.Hex()})
+	cmd.SetArgs([]string{"ls", "--store", storeURL, "--chain-id", "1", "--from", sender.Hex()})
 
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		t.Fatal(err)

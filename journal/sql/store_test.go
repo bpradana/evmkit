@@ -19,6 +19,8 @@ import (
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/evmtest"
 	"github.com/bpradana/evmkit/journal/sql"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/go-sql-driver/mysql"
 	"github.com/lib/pq"
 )
 
@@ -93,13 +95,83 @@ func pgStore(t testing.TB, dsn string) (*sql.DB, *sqljournal.SQLStore) {
 	return db, sqljournal.NewPostgreSQL(db, 1337)
 }
 
-func TestPostgreSQLPrepareWorker(t *testing.T) {
-	name := os.Getenv("EVM_TEST_POSTGRES_WORKER")
+func isolatedMySQL(t testing.TB) string {
+	t.Helper()
+
+	dsn := os.Getenv("EVM_TEST_MYSQL")
+	if dsn == "" {
+		t.Skip("set EVM_TEST_MYSQL for MySQL integration tests")
+	}
+
+	config, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	admin, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := admin.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	schema := fmt.Sprintf("evmkit_%x", suffix)
+	if _, err := admin.ExecContext(t.Context(), "CREATE DATABASE "+schema); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if _, err := admin.ExecContext(ctx, "DROP DATABASE "+schema); err != nil {
+			t.Error(err)
+		}
+	})
+
+	config.DBName = schema
+
+	return config.FormatDSN()
+}
+
+func mysqlStore(t testing.TB, dsn string) (*sql.DB, *sqljournal.SQLStore) {
+	t.Helper()
+
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return db, sqljournal.NewMySQL(db, 1337)
+}
+
+func TestSQLPrepareWorker(t *testing.T) {
+	name := os.Getenv("EVM_TEST_SQL_WORKER")
 	if name == "" {
 		t.Skip("worker runs in the multi-process integration test")
 	}
 
-	_, store := pgStore(t, os.Getenv("EVM_TEST_POSTGRES_WORKER_DSN"))
+	open := pgStore
+	if os.Getenv("EVM_TEST_SQL_WORKER_DRIVER") == "mysql" {
+		open = mysqlStore
+	}
+
+	_, store := open(t, os.Getenv("EVM_TEST_SQL_WORKER_DSN"))
 	chain := evmtest.New(t, evmkit.WithStore(store))
 	wallet := chain.Client().WithSigner(chain.Account("alice"))
 
@@ -116,8 +188,21 @@ func TestPostgreSQLPrepareWorker(t *testing.T) {
 
 func TestPostgreSQLMultiProcessPreparation(t *testing.T) {
 	dsn := isolatedPostgreSQL(t)
-
 	db, store := pgStore(t, dsn)
+
+	testMultiProcessPreparation(t, "postgres", dsn, db, store)
+}
+
+func TestMySQLMultiProcessPreparation(t *testing.T) {
+	dsn := isolatedMySQL(t)
+	db, store := mysqlStore(t, dsn)
+
+	testMultiProcessPreparation(t, "mysql", dsn, db, store)
+}
+
+func testMultiProcessPreparation(t *testing.T, driverName, dsn string, db *sql.DB, store *sqljournal.SQLStore) {
+	t.Helper()
+
 	if err := store.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -130,9 +215,9 @@ func TestPostgreSQLMultiProcessPreparation(t *testing.T) {
 	results := make(chan error, len(names))
 	for _, name := range names {
 		go func() {
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPostgreSQLPrepareWorker$")
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSQLPrepareWorker$")
 
-			cmd.Env = append(os.Environ(), "EVM_TEST_POSTGRES_WORKER="+name, "EVM_TEST_POSTGRES_WORKER_DSN="+dsn)
+			cmd.Env = append(os.Environ(), "EVM_TEST_SQL_WORKER="+name, "EVM_TEST_SQL_WORKER_DSN="+dsn, "EVM_TEST_SQL_WORKER_DRIVER="+driverName)
 
 			output, err := cmd.CombinedOutput()
 			if err != nil {
@@ -263,6 +348,34 @@ func TestPostgreSQLCommitUnknownRecoversWithoutBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	testCommitUnknownRecovery(t, underlying, sqljournal.NewPostgreSQL, func() *sqljournal.SQLStore {
+		_, store := pgStore(t, dsn)
+		return store
+	})
+}
+
+func TestMySQLCommitUnknownRecoversWithoutBroadcast(t *testing.T) {
+	dsn := isolatedMySQL(t)
+
+	config, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	underlying, err := mysql.NewConnector(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	testCommitUnknownRecovery(t, underlying, sqljournal.NewMySQL, func() *sqljournal.SQLStore {
+		_, store := mysqlStore(t, dsn)
+		return store
+	})
+}
+
+func testCommitUnknownRecovery(t *testing.T, underlying driver.Connector, newStore func(*sql.DB, uint64) *sqljournal.SQLStore, reopen func() *sqljournal.SQLStore) {
+	t.Helper()
+
 	connector := &interruptedCommitConnector{
 		Connector: underlying,
 	}
@@ -274,7 +387,7 @@ func TestPostgreSQLCommitUnknownRecoversWithoutBroadcast(t *testing.T) {
 		}
 	})
 
-	store := sqljournal.NewPostgreSQL(db, 1337)
+	store := newStore(db, 1337)
 
 	ctx := t.Context()
 	if err := store.Migrate(ctx); err != nil {
@@ -302,7 +415,7 @@ func TestPostgreSQLCommitUnknownRecoversWithoutBroadcast(t *testing.T) {
 		t.Fatalf("unexpected broadcast, pending nonce = %d, %v", nonce, err)
 	}
 
-	_, reopened := pgStore(t, dsn)
+	reopened := reopen()
 
 	client, err := evmkit.Dial(ctx, chain.URL(), evmkit.WithTransport(chain.Transport()), evmkit.WithStore(reopened))
 	if err != nil {
@@ -339,6 +452,19 @@ func TestPostgreSQLCommitUnknownRecoversWithoutBroadcast(t *testing.T) {
 
 func BenchmarkPostgreSQLPrepare(b *testing.B) {
 	_, store := pgStore(b, isolatedPostgreSQL(b))
+
+	benchmarkSQLPrepare(b, store)
+}
+
+func BenchmarkMySQLPrepare(b *testing.B) {
+	_, store := mysqlStore(b, isolatedMySQL(b))
+
+	benchmarkSQLPrepare(b, store)
+}
+
+func benchmarkSQLPrepare(b *testing.B, store *sqljournal.SQLStore) {
+	b.Helper()
+
 	if err := store.Migrate(b.Context()); err != nil {
 		b.Fatal(err)
 	}
@@ -365,6 +491,18 @@ func TestPostgreSQLStorageFailureRollsBackNonce(t *testing.T) {
 	dsn := isolatedPostgreSQL(t)
 	db, store := pgStore(t, dsn)
 
+	testStorageFailureRollsBackNonce(t, db, store, "DROP CONSTRAINT")
+}
+
+func TestMySQLStorageFailureRollsBackNonce(t *testing.T) {
+	db, store := mysqlStore(t, isolatedMySQL(t))
+
+	testStorageFailureRollsBackNonce(t, db, store, "DROP CHECK")
+}
+
+func testStorageFailureRollsBackNonce(t *testing.T, db *sql.DB, store *sqljournal.SQLStore, dropCheck string) {
+	t.Helper()
+
 	ctx := t.Context()
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
@@ -389,12 +527,67 @@ func TestPostgreSQLStorageFailureRollsBackNonce(t *testing.T) {
 		t.Fatalf("unexpected broadcast, nonce = %d, %v", nonce, err)
 	}
 
-	if _, err := db.ExecContext(ctx, "ALTER TABLE evmkit_entries DROP CONSTRAINT reject_test_attempt"); err != nil {
+	if _, err := db.ExecContext(ctx, "ALTER TABLE evmkit_entries "+dropCheck+" reject_test_attempt"); err != nil {
 		t.Fatal(err)
 	}
 
 	signed, err := wallet.Prepare(ctx, payment, evmkit.Key("write-failure"))
 	if err != nil || signed.Nonce() != 0 {
 		t.Fatalf("prepared after rollback = %v, %v", signed, err)
+	}
+}
+
+func TestMySQLMigrationPreservesLegacyHistory(t *testing.T) {
+	db, store := mysqlStore(t, isolatedMySQL(t))
+	ctx := t.Context()
+
+	// This is the table created by the original MySQL journal.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE evmkit_entries (
+		chain_id VARCHAR(20) NOT NULL,
+		sender VARCHAR(42) NOT NULL,
+		tx_hash VARCHAR(66) NOT NULL,
+		payment_key VARCHAR(64),
+		nonce_value VARCHAR(20) NOT NULL,
+		entry_state VARCHAR(16) NOT NULL,
+		entry_json LONGTEXT NOT NULL,
+		PRIMARY KEY(chain_id,sender,tx_hash),
+		UNIQUE(chain_id,sender,payment_key)
+	) ENGINE=InnoDB`); err != nil {
+		t.Fatal(err)
+	}
+
+	entry := evmkit.Entry{
+		ChainID: 1337,
+		From:    common.HexToAddress("0xa"),
+		Nonce:   10,
+		Key:     "legacy",
+		Hash:    common.HexToHash("0x1"),
+		Signed:  []byte{1},
+		State:   evmkit.EntryFinal,
+	}
+	if err := store.Put(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		if err := store.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, found, err := store.ByKey(ctx, entry.From, entry.Key)
+	if err != nil || !found || got.Hash != entry.Hash || got.State != evmkit.EntryFinal {
+		t.Fatalf("migrated attempt = %+v, %t, %v", got, found, err)
+	}
+
+	if _, err := store.Update(ctx, entry.From, func(account evmkit.AccountStore) (evmkit.Entry, error) {
+		nonce, err := account.NextNonce(ctx)
+		if err != nil || nonce != 11 {
+			t.Fatalf("migrated nonce = %d, %v", nonce, err)
+		}
+
+		return evmkit.Entry{}, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

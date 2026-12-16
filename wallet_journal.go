@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 	"time"
 
@@ -33,7 +32,7 @@ func (w *Wallet) Pending(ctx context.Context, key string) (*Pending, error) {
 	}
 	defer done()
 
-	entry, found, err := w.c.journal.ByKey(ctx, w.Address(), key)
+	entry, found, err := w.c.store.ByKey(ctx, w.Address(), key)
 	if err != nil {
 		return nil, journalError(err)
 	}
@@ -88,47 +87,6 @@ func journalError(err error) error {
 	return errors.Join(ErrJournal, err)
 }
 
-func (w *Wallet) persist(ctx context.Context, s *accountState, e Entry, broadcast bool) error {
-	if err := w.c.journal.Put(ctx, e); err != nil {
-		s.blocked = &e
-		s.blockedBroadcast = broadcast
-
-		return journalError(err)
-	}
-
-	return nil
-}
-
-func (w *Wallet) flushBlocked(ctx context.Context, s *accountState, broadcast bool) error {
-	if s.blocked == nil {
-		return nil
-	}
-
-	e := *s.blocked
-	if err := w.c.journal.Put(ctx, e); err != nil {
-		return journalError(err)
-	}
-
-	if s.blockedBroadcast {
-		if !broadcast {
-			return journalError(errors.New("a previously signed send still requires repair"))
-		}
-
-		p, err := w.fromEntry(e)
-		if err != nil {
-			return err
-		}
-
-		if err = w.broadcast(ctx, p, false); err != nil && !errors.Is(err, ErrNonceTooLow) {
-			return err
-		}
-	}
-
-	s.blocked = nil
-
-	return nil
-}
-
 // SendRaw journals and broadcasts already-signed bytes for this wallet.
 func (w *Wallet) SendRaw(ctx context.Context, tx *types.Transaction) (*Pending, error) {
 	if w.signer == nil {
@@ -177,59 +135,8 @@ func (w *Wallet) sendRaw(ctx context.Context, tx *types.Transaction, from common
 	defer done()
 
 	p.tx = tx
-	if w.c.store != nil {
-		return w.sendStoredRaw(ctx, p, from)
-	}
 
-	state := w.c.account(from)
-	if err = state.lock(ctx); err != nil {
-		p.err = err
-		return p
-	}
-	defer state.unlock()
-
-	if err = state.checkTransaction(ctx, nil); err != nil {
-		p.err = err
-		return p
-	}
-
-	if err = w.flushBlocked(ctx, state, true); err != nil {
-		p.err = err
-		return p
-	}
-
-	p.entry, err = w.entry(tx, common.Hash{}, "")
-
-	p.entry.From = from
-	if err == nil {
-		open, lookup := w.c.journal.Open(ctx, from)
-		if lookup != nil {
-			err = journalError(lookup)
-		}
-
-		for _, existing := range open {
-			if existing.Hash == p.entry.Hash {
-				p.entry = existing
-				break
-			}
-		}
-	}
-
-	if err == nil {
-		err = w.persist(ctx, state, p.entry, true)
-	}
-
-	if err == nil && tx.Nonce() < math.MaxUint64 {
-		state.next = max(state.next, tx.Nonce()+1)
-	}
-
-	if err == nil {
-		err = w.broadcast(ctx, p, false)
-	}
-
-	p.err = err
-
-	return p
+	return w.sendStoredRaw(ctx, p, from)
 }
 
 func (w *Wallet) sendStoredRaw(ctx context.Context, p *Pending, from common.Address) *Pending {
@@ -371,13 +278,11 @@ func (w *Wallet) broadcast(ctx context.Context, p *Pending, all bool) error {
 			w.c.logger.Info("evmkit transaction sent", "hash", p.tx.Hash())
 		}
 
-		if w.c.store != nil {
-			entry := p.entry
+		entry := p.entry
 
-			entry.State = EntryBroadcast
-			if err := w.c.store.Put(ctx, entry); err != nil {
-				return errors.Join(ErrBroadcastAcknowledged, journalError(err))
-			}
+		entry.State = EntryBroadcast
+		if err := w.c.store.Put(ctx, entry); err != nil {
+			return errors.Join(ErrBroadcastAcknowledged, journalError(err))
 		}
 
 		return nil
@@ -388,7 +293,7 @@ func (w *Wallet) broadcast(ctx context.Context, p *Pending, all bool) error {
 
 		return err
 	case IsRetryable(err), ctx.Err() != nil, errors.Is(err, ErrClosed), errors.Is(err, ErrInvalidRPCResponse), errors.Is(err, ErrBroadcastUnknown):
-		if w.c.store != nil && ctx.Err() == nil {
+		if ctx.Err() == nil {
 			entry := p.entry
 
 			entry.State = EntryBroadcastUnknown
@@ -521,22 +426,12 @@ func (w *Wallet) PendingByHash(ctx context.Context, nonce uint64, hash common.Ha
 	}
 	defer done()
 
-	history, ok := w.c.journal.(JournalHistory)
-	if !ok {
-		return nil, ErrNotFound
-	}
-
 	var entries []Entry
 
-	if w.c.store != nil {
-		_, err = w.c.store.Update(ctx, w.Address(), func(account AccountStore) (Entry, error) {
-			entries, err = account.ByNonce(ctx, nonce)
-			return Entry{}, err
-		})
-	} else {
-		entries, err = history.ByNonce(ctx, w.Address(), nonce)
-	}
-
+	_, err = w.c.store.Update(ctx, w.Address(), func(account AccountStore) (Entry, error) {
+		entries, err = account.ByNonce(ctx, nonce)
+		return Entry{}, err
+	})
 	if err != nil {
 		return nil, journalError(err)
 	}

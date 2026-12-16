@@ -19,6 +19,12 @@ func NewPostgreSQL(db *sql.DB, chainID uint64) *SQLStore {
 	return New(db, PostgreSQL, chainID)
 }
 
+// NewMySQL configures a chain-scoped MySQL 8.4 InnoDB store using an
+// application-owned pool. Call Migrate before passing it to evmkit.WithStore.
+func NewMySQL(db *sql.DB, chainID uint64) *SQLStore {
+	return New(db, MySQL, chainID)
+}
+
 // ChainID identifies the network this store coordinates.
 func (s *SQLStore) ChainID() uint64 {
 	return s.chain
@@ -31,7 +37,7 @@ type accountTx struct {
 }
 
 func (a accountTx) ByKey(ctx context.Context, key string) (evmkit.Entry, bool, error) {
-	return a.store.ByKeyInTx(ctx, a.tx, a.from, key)
+	return a.store.byKeyInTx(ctx, a.tx, a.from, key)
 }
 
 func (a accountTx) ByNonce(ctx context.Context, nonce uint64) ([]evmkit.Entry, error) {
@@ -67,15 +73,15 @@ func (a accountTx) NextNonce(ctx context.Context) (uint64, error) {
 }
 
 // Update locks the chain and sender until the prepared attempt commits.
-// PostgreSQL serializes writers for that sender. SQLite takes a database write
+// PostgreSQL and MySQL serialize writers for that sender. SQLite takes a database write
 // lock. The signer must never broadcast or reenter the store from prepare.
 func (s *SQLStore) Update(ctx context.Context, from common.Address, prepare func(evmkit.AccountStore) (evmkit.Entry, error)) (evmkit.Entry, error) {
-	if s.db == nil || s.chain == 0 || s.dialect != PostgreSQL && s.dialect != SQLite {
-		return evmkit.Entry{}, errors.Join(evmkit.ErrJournal, errors.New("atomic SQL store requires PostgreSQL or SQLite, a chain and a database"))
+	if s.db == nil || s.chain == 0 || s.dialect != PostgreSQL && s.dialect != SQLite && s.dialect != MySQL {
+		return evmkit.Entry{}, errors.Join(evmkit.ErrJournal, errors.New("atomic SQL store requires PostgreSQL, MySQL or SQLite, a chain and a database"))
 	}
 
 	var opts *sql.TxOptions
-	if s.dialect == PostgreSQL {
+	if s.dialect != SQLite {
 		opts = &sql.TxOptions{
 			Isolation: sql.LevelReadCommitted,
 		}
@@ -99,13 +105,19 @@ func (s *SQLStore) Update(ctx context.Context, from common.Address, prepare func
 
 	chain, sender := strconv.FormatUint(s.chain, 10), from.Hex()
 
-	_, err = tx.ExecContext(ctx, s.query(`INSERT INTO evmkit_senders(chain_id,sender)
-		VALUES(?,?) ON CONFLICT(chain_id,sender) DO NOTHING`), chain, sender)
+	lockSender := `INSERT INTO evmkit_senders(chain_id,sender)
+		VALUES(?,?) ON CONFLICT(chain_id,sender) DO NOTHING`
+	if s.dialect == MySQL {
+		lockSender = `INSERT INTO evmkit_senders(chain_id,sender)
+			VALUES(?,?) ON DUPLICATE KEY UPDATE sender=sender`
+	}
+
+	_, err = tx.ExecContext(ctx, s.query(lockSender), chain, sender)
 	if err != nil {
 		return evmkit.Entry{}, errors.Join(evmkit.ErrJournal, err)
 	}
 
-	if s.dialect == PostgreSQL {
+	if s.dialect != SQLite {
 		var locked string
 
 		err = tx.QueryRowContext(ctx, s.query(`SELECT sender FROM evmkit_senders
@@ -128,7 +140,7 @@ func (s *SQLStore) Update(ctx context.Context, from common.Address, prepare func
 		return evmkit.Entry{}, errors.Join(evmkit.ErrJournal, evmkit.ErrWrongChain)
 	}
 
-	if err := s.PutInTx(ctx, tx, entry); err != nil {
+	if err := s.putInTx(ctx, tx, entry); err != nil {
 		return evmkit.Entry{}, errors.Join(evmkit.ErrJournal, err)
 	}
 

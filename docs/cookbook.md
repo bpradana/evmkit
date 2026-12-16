@@ -1,6 +1,6 @@
 # Cookbook
 
-Each snippet takes its inputs from the surrounding application or test. The Go blocks compile in CI. Use a [durable journal](journals.md) for real payments and keep each payment ID stable across retries.
+Each snippet takes its inputs from the surrounding application or test. The Go blocks compile in CI. Use a [durable store](storage.md) for real payments and keep each payment ID stable across retries.
 
 - [Payments and recovery](#send-usdc-with-a-payment-id)
 - [Calls, batching, and events](#read-a-historical-balance)

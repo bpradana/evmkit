@@ -51,6 +51,11 @@ func TestDevDeploysAndWatchesIfFoundryInstalled(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 
+	// Keep Foundry from discovering an enclosing project.
+	if err := os.WriteFile("foundry.toml", []byte("[profile.default]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	const source = `// SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 interface Vm {

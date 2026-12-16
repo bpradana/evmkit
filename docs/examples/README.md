@@ -61,7 +61,7 @@ The commands below use the version selected in that module. The `-mod=mod` flag 
 go test -mod=mod github.com/bpradana/evmkit/docs/examples/payments -run '^TestRecoverPayment$' -v
 ```
 
-The test sends two simulated ETH with a stable payment ID, injects a lost reply after acceptance, and checks that a retry reuses the original transaction hash. The test uses an in-memory journal. For recovery after process restarts, configure a [durable journal](../journals.md).
+The test sends two simulated ETH with a stable payment ID, injects a lost reply after acceptance, and checks that a retry reuses the original transaction hash. The test uses an in-memory journal. For recovery after process restarts, configure a [durable store](../storage.md).
 
 ## Preview and deploy on the local test chain
 

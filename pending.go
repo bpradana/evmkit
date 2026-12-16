@@ -56,13 +56,6 @@ func (p *Pending) Nonce() uint64 {
 	return p.tx.Nonce()
 }
 
-// Err returns the immediate preparation or submission error.
-//
-// Check the error returned by the wallet operation in new code.
-func (p *Pending) Err() error {
-	return p.err
-}
-
 // Receipt embeds the go-ethereum receipt and identifies synthetic results.
 type Receipt struct {
 	*types.Receipt
@@ -300,16 +293,7 @@ func (p *Pending) candidates(ctx context.Context) ([]Entry, error) {
 // attempts follows journaled replacement links for this payment. Another
 // payment can share a nonce when independent allocators race.
 func (p *Pending) attempts(ctx context.Context) ([]Entry, bool, error) {
-	var (
-		entries []Entry
-		err     error
-	)
-	if history, ok := p.w.c.journal.(JournalHistory); ok {
-		entries, err = history.ByNonce(ctx, p.entry.From, p.entry.Nonce)
-	} else {
-		entries, err = p.w.c.journal.Open(ctx, p.entry.From)
-	}
-
+	entries, err := p.w.c.store.ByNonce(ctx, p.entry.From, p.entry.Nonce)
 	if err != nil {
 		return nil, false, journalError(err)
 	}
@@ -395,11 +379,6 @@ func (p *Pending) settle(ctx context.Context, entries []Entry, receipt *types.Re
 				continue
 			}
 
-			if _, ok := p.w.c.journal.(JournalHistory); !ok && entry.Replaces != (common.Hash{}) {
-				// Keep replacement ancestry in Open for legacy journals.
-				return nil
-			}
-
 			entry.State = EntryFinal
 
 			entry.Settlement = &Settlement{
@@ -409,7 +388,7 @@ func (p *Pending) settle(ctx context.Context, entries []Entry, receipt *types.Re
 				GasUsed:     receipt.GasUsed,
 				FinalizedAt: time.Now(),
 			}
-			if err := p.w.c.journal.Put(ctx, entry); err != nil {
+			if err := p.w.c.store.Put(ctx, entry); err != nil {
 				return err
 			}
 
@@ -423,7 +402,7 @@ func (p *Pending) settle(ctx context.Context, entries []Entry, receipt *types.Re
 		}
 
 		entry.State = EntrySuperseded
-		if err := p.w.c.journal.Put(ctx, entry); err != nil {
+		if err := p.w.c.store.Put(ctx, entry); err != nil {
 			return err
 		}
 	}
@@ -587,18 +566,10 @@ func (p *Pending) replace(ctx context.Context, cancel bool, o bumpOptions) (*Pen
 	}
 	defer state.unlock()
 
-	if err = state.checkTransaction(ctx, nil); err != nil {
-		return nil, err
-	}
-
-	if err = p.w.flushBlocked(ctx, state, true); err != nil {
-		return nil, err
-	}
-
-	return p.replaceLocked(ctx, state, cancel, o)
+	return p.replaceLocked(ctx, cancel, o)
 }
 
-func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel bool, o bumpOptions) (*Pending, error) {
+func (p *Pending) replaceLocked(ctx context.Context, cancel bool, o bumpOptions) (*Pending, error) {
 	w := p.w
 
 	if math.IsNaN(o.percent) || math.IsInf(o.percent, 0) || o.percent > 1_000_000 {
@@ -746,39 +717,31 @@ func (p *Pending) replaceLocked(ctx context.Context, state *accountState, cancel
 		return entry, nil
 	}
 
-	var entry Entry
-	if w.c.store != nil {
-		entry, err = w.c.store.Update(ctx, p.entry.From, func(account AccountStore) (Entry, error) {
-			entries, err := account.ByNonce(ctx, original.Nonce())
-			if err != nil {
-				return Entry{}, journalError(err)
-			}
-
-			var found bool
-
-			for _, attempt := range entries {
-				switch {
-				case attempt.State == EntryFinal || attempt.State == EntrySuperseded:
-					return Entry{}, ErrAlreadyMined
-				case attempt.Replaces == original.Hash():
-					return Entry{}, ErrNonceConflict
-				case attempt.Hash == original.Hash():
-					found = true
-				}
-			}
-
-			if !found {
-				return Entry{}, ErrNotFound
-			}
-
-			return build()
-		})
-	} else {
-		entry, err = build()
-		if err == nil {
-			err = w.persist(ctx, state, entry, true)
+	entry, err := w.c.store.Update(ctx, p.entry.From, func(account AccountStore) (Entry, error) {
+		entries, err := account.ByNonce(ctx, original.Nonce())
+		if err != nil {
+			return Entry{}, journalError(err)
 		}
-	}
+
+		var found bool
+
+		for _, attempt := range entries {
+			switch {
+			case attempt.State == EntryFinal || attempt.State == EntrySuperseded:
+				return Entry{}, ErrAlreadyMined
+			case attempt.Replaces == original.Hash():
+				return Entry{}, ErrNonceConflict
+			case attempt.Hash == original.Hash():
+				found = true
+			}
+		}
+
+		if !found {
+			return Entry{}, ErrNotFound
+		}
+
+		return build()
+	})
 
 	if entry.Hash == (common.Hash{}) {
 		return nil, err

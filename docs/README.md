@@ -7,13 +7,13 @@ Start with [one read request](getting-started.md) or run one of the [examples](e
 | [Getting started](getting-started.md) | Choosing a chain, reading balances at a block, amount conversion, and ENS |
 | [Configuration](configuration.md) | Constructors, precedence, environment variables, RPC routing, and runtime modes |
 | [Transactions](transactions.md) | Signing, fee caps, simulation, idempotency, finality, replacements, and recovery |
+| [Transaction storage](storage.md) | Memory, PostgreSQL, MySQL, SQLite, and migration |
 | [Signers](signers.md) | Local keys, keyfiles, remote signers, and message signatures |
-| [Journals](journals.md) | Memory, SQL, Redis, durable retries, atomic SQL updates, and restart recovery |
 | [Contracts and tokens](contracts.md) | ERC-20, ERC-721, ERC-1155, ERC-6909, wrapped native tokens, ERC-4626 vaults, and ABI calls |
 | [Events](events.md) | Filters, inclusive backfills, streaming, cursors, and reorganizations |
 | [Operations](operations.md) | Provider and signer setup, diagnostics, and incident recovery |
 | [Testing](testing.md) | In-process EVM tests, RPC fault injection, scripted responses, and adapter integration |
-| [CLI](cli.md) | Diagnosing an RPC, generating bindings, inspecting transactions, and repairing Redis journals |
+| [CLI](cli.md) | Diagnosing an RPC, generating bindings, inspecting transactions, and repairing SQL transaction stores |
 | [Error reference](errors.md) | Classifying failures and deciding when to retry |
 | [Migration](migration.md) | Moving from ethclient and abigen while reusing existing types |
 | [Cookbook](cookbook.md) | Short recipes that link to the full guides |

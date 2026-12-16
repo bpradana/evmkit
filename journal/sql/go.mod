@@ -3,13 +3,15 @@ module github.com/bpradana/evmkit/journal/sql
 go 1.26.0
 
 require (
-	github.com/bpradana/evmkit v0.4.0
+	github.com/bpradana/evmkit v0.5.0
 	github.com/ethereum/go-ethereum v1.17.11
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.10.9
 	github.com/mattn/go-sqlite3 v1.14.32
 )
 
 require (
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261103142117-f557332704da // indirect
 	github.com/DataDog/zstd v1.5.7 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
@@ -88,7 +90,6 @@ require (
 	github.com/rogpeppe/go-internal v1.14.1 // indirect
 	github.com/rs/cors v1.7.0 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
-	github.com/stretchr/objx v0.5.3 // indirect
 	github.com/supranational/blst v0.3.16 // indirect
 	github.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7 // indirect
 	github.com/urfave/cli/v2 v2.27.5 // indirect

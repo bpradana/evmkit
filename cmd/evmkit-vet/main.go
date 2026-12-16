@@ -18,11 +18,10 @@ const evmkitPath = "github.com/bpradana/evmkit"
 func main() {
 	settlement := &analysis.Analyzer{
 		Name: "settlement",
-		Doc:  "check explicit confirmation policies and discarded settlement tracking",
+		Doc:  "check explicit transaction confirmation policies",
 		Run:  checkSettlement,
 	}
 	settlement.Flags.BoolVar(&requireWaitPolicy, "require-wait-policy", false, "Require an explicit policy on calls to Pending.Wait")
-	settlement.Flags.BoolVar(&requirePendingTracking, "require-tracking", false, "Report Pending values used only to inspect immediate errors")
 
 	unitchecker.Main(
 		settlement,
@@ -151,13 +150,13 @@ func checkDiscard(pass *analysis.Pass) (any, error) {
 			switch stmt := node.(type) {
 			case *ast.ExprStmt:
 				if pendingResult(pass, stmt.X) {
-					pass.Reportf(stmt.Pos(), "discarded Pending; check Err, Hash, or Wait")
+					pass.Reportf(stmt.Pos(), "discarded Pending; retain its hash or wait for settlement")
 				}
 			case *ast.AssignStmt:
 				if len(stmt.Lhs) != len(stmt.Rhs) {
 					if len(stmt.Rhs) == 1 && pendingResult(pass, stmt.Rhs[0]) {
 						if id, ok := stmt.Lhs[0].(*ast.Ident); ok && id.Name == "_" {
-							pass.Reportf(id.Pos(), "discarded Pending; check Err, Hash, or Wait")
+							pass.Reportf(id.Pos(), "discarded Pending; retain its hash or wait for settlement")
 						}
 					}
 
@@ -166,7 +165,7 @@ func checkDiscard(pass *analysis.Pass) (any, error) {
 
 				for i, expr := range stmt.Lhs {
 					if id, ok := expr.(*ast.Ident); ok && id.Name == "_" && pendingResult(pass, stmt.Rhs[i]) {
-						pass.Reportf(id.Pos(), "discarded Pending; check Err, Hash, or Wait")
+						pass.Reportf(id.Pos(), "discarded Pending; retain its hash or wait for settlement")
 					}
 				}
 			}
@@ -324,7 +323,7 @@ func checkContext(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-var requireWaitPolicy, requirePendingTracking bool
+var requireWaitPolicy bool
 
 func checkSettlement(pass *analysis.Pass) (any, error) {
 	if requireWaitPolicy {
@@ -333,48 +332,6 @@ func checkSettlement(pass *analysis.Pass) (any, error) {
 				pass.Reportf(call.Pos(), "Wait uses the chain default; explicitly pass Confirmations or UntilFinalized where settlement policy is required")
 			}
 		})
-	}
-
-	if !requirePendingTracking {
-		return nil, nil
-	}
-
-	inspected := make(map[types.Object]*ast.CallExpr)
-	uses := make(map[types.Object]int)
-
-	for _, file := range pass.Files {
-		ast.Inspect(file, func(node ast.Node) bool {
-			if ident, ok := node.(*ast.Ident); ok {
-				uses[pass.TypesInfo.Uses[ident]]++
-			}
-
-			call, ok := node.(*ast.CallExpr)
-			if !ok || !belongs(target(pass, call), evmkitPath, "Err") {
-				return true
-			}
-
-			selector, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-
-			switch receiver := ast.Unparen(selector.X).(type) {
-			case *ast.CallExpr:
-				if belongs(target(pass, receiver), evmkitPath, "Send") {
-					pass.Reportf(call.Pos(), "Send result used only for Err; retain the Pending to wait or recover the operation")
-				}
-			case *ast.Ident:
-				inspected[pass.TypesInfo.Uses[receiver]] = call
-			}
-
-			return true
-		})
-	}
-
-	for object, call := range inspected {
-		if object != nil && uses[object] == 1 {
-			pass.Reportf(call.Pos(), "Pending used only for Err; wait or retain its hash or operation key")
-		}
 	}
 
 	return nil, nil

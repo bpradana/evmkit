@@ -53,6 +53,6 @@ The **journal** stores the signed bytes before transmission. Broadcasting the sa
 
 A nonce is the sender's on-chain sequence number. An idempotency key is the application's stable identifier for one business operation. A fee bump keeps the original nonce. A retry with the same key reloads the stored operation, while a fresh key represents a separate intent.
 
-Store the payment ID with the payee, chain, asset, and amount before attempting a write. Reuse the same values on retry. A conflicting payload returns `ErrKeyReused`. Assign one shared [nonce manager](operations.md) and durable [journal](journals.md) when multiple processes send from the same account. Keep the original signer available when retrying payments routed through a wallet pool.
+Store the payment ID with the payee, chain, asset, and amount before attempting a write. Reuse the same values on retry. A conflicting payload returns `ErrKeyReused`. Use a shared [PostgreSQL or MySQL store](storage.md) when multiple processes send from the same account. Keep the original signer available when retrying payments routed through a wallet pool.
 
 **Next** · [Transactions](transactions.md)

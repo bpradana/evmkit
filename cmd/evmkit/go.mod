@@ -3,16 +3,16 @@ module github.com/bpradana/evmkit/cmd/evmkit
 go 1.26.0
 
 require (
-	github.com/bpradana/evmkit v0.4.0
-	github.com/bpradana/evmkit/journal/redis v0.4.0
-	github.com/bpradana/evmkit/journal/sql v0.4.0
+	github.com/bpradana/evmkit v0.5.0
+	github.com/bpradana/evmkit/journal/sql v0.5.0
 	github.com/ethereum/go-ethereum v1.17.11
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.10.9
-	github.com/redis/go-redis/v9 v9.17.2
 	github.com/spf13/cobra v1.10.2
 )
 
 require (
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261103142117-f557332704da // indirect
 	github.com/DataDog/zstd v1.5.7 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
@@ -39,7 +39,6 @@ require (
 	github.com/dchest/siphash v1.2.3 // indirect
 	github.com/deckarep/golang-set/v2 v2.6.0 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.0.1 // indirect
-	github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect
 	github.com/dunglas/httpsfv v1.1.0 // indirect
 	github.com/emicklei/dot v1.6.2 // indirect
 	github.com/ethereum/c-kzg-4844/v2 v2.1.8 // indirect
@@ -94,7 +93,6 @@ require (
 	github.com/rs/cors v1.7.0 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
-	github.com/stretchr/objx v0.5.3 // indirect
 	github.com/supranational/blst v0.3.16 // indirect
 	github.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7 // indirect
 	github.com/urfave/cli/v2 v2.27.5 // indirect

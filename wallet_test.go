@@ -2,7 +2,6 @@ package evmkit_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -258,23 +257,6 @@ func TestWalletDeploymentAndSimulationValidation(t *testing.T) {
 			name: "empty deployment",
 			call: func() error {
 				_, err := wallet.DeployCode(ctx, nil)
-				return err
-			},
-		},
-		{
-			name: "wrong legacy constructor type",
-			call: func() error {
-				_, err := wallet.Deploy(ctx, []byte{0x00}, 1)
-				return err
-			},
-		},
-		{
-			name: "broadcast within SQL transaction",
-			call: func() error {
-				_, err := wallet.Send(ctx, evmkit.Tx{
-					To: bob.Address(),
-				}, evmkit.InTx(new(sql.Tx)))
-
 				return err
 			},
 		},

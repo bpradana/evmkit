@@ -53,31 +53,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
-          args: ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/redis/... ./journal/sql/... ./nonce/redis/... ./signer/...
-
-  redis:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-      - name: Start Redis with AOF enabled
-        run: |
-          docker run --rm -d --name evmkit-redis -p 127.0.0.1:6379:6379 redis:7.4-alpine redis-server --appendonly yes --appendfsync always
-          for attempt in {1..20}; do
-            if docker exec evmkit-redis redis-cli ping | grep -q PONG; then
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs evmkit-redis
-          exit 1
-      - name: Test durable Redis adapters
-        run: go test -race -count=1 ./journal/redis/... ./nonce/redis/...
-        env:
-          EVM_TEST_REDIS: redis://127.0.0.1:6379/0
+          args: ./... ./cmd/evmkit/... ./cmd/evmkit-vet/... ./journal/sql/... ./signer/...
 
   postgres:
     runs-on: ubuntu-latest
@@ -102,13 +78,39 @@ jobs:
         env:
           EVM_TEST_POSTGRES: postgres://postgres:evmkit@127.0.0.1:5432/postgres?sslmode=disable
 
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: evmkit
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+      - run: go test -race -count=1 ./journal/sql/... ./cmd/evmkit/...
+        env:
+          EVM_TEST_MYSQL: root:evmkit@tcp(127.0.0.1:3306)/?tls=false
+          EVM_TEST_MYSQL_URL: mysql://root:evmkit@127.0.0.1:3306/mysql?tls=false
+
   isolated-modules:
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
     strategy:
       matrix:
-        module: [cmd/evmkit, cmd/evmkit-vet, journal/redis, journal/sql, nonce/redis, signer]
+        module: [cmd/evmkit, cmd/evmkit-vet, journal/sql, signer]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -124,7 +126,6 @@ jobs:
           cp go.mod "${RUNNER_TEMP}/module.mod"
           cp go.sum "${RUNNER_TEMP}/module.sum"
           go mod edit -modfile="${RUNNER_TEMP}/module.mod" -replace="github.com/bpradana/evmkit=${GITHUB_WORKSPACE}"
-          go mod edit -modfile="${RUNNER_TEMP}/module.mod" -replace="github.com/bpradana/evmkit/journal/redis=${GITHUB_WORKSPACE}/journal/redis"
           go mod edit -modfile="${RUNNER_TEMP}/module.mod" -replace="github.com/bpradana/evmkit/journal/sql=${GITHUB_WORKSPACE}/journal/sql"
           go test -modfile="${RUNNER_TEMP}/module.mod" -mod=mod -race ./...
 

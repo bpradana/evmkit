@@ -9,7 +9,7 @@ import (
 )
 
 func TestMemoryJournalStateAndCopies(t *testing.T) {
-	j := NewMemoryJournal()
+	j := NewMemoryStore(1)
 	from := common.HexToAddress("0xa")
 
 	e := Entry{
@@ -55,7 +55,7 @@ func TestMemoryJournalStateAndCopies(t *testing.T) {
 }
 
 func TestMemoryJournalRejectsConcurrentConflictingPayments(t *testing.T) {
-	j := NewMemoryJournal()
+	j := NewMemoryStore(1)
 
 	var wg sync.WaitGroup
 

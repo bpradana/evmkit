@@ -1,5 +1,46 @@
 # Redesign verification
 
+## Atomic SQL stores and legacy API removal
+
+Go 1.26.12 passed regular tests, the race suite, vet, lint and binding checks
+across the five workspace modules. The four optional modules also passed
+race tests with workspace mode disabled and local replacements. The README
+examples and 60 guide snippets compiled or ran. Foundry 1.10.1 passed local
+deployment and fork tests with Solidity 0.8.24. Govulncheck reported no
+vulnerabilities in the tested dependency graph.
+
+The MySQL 8.4.8 and PostgreSQL 16.4 integration tests use local writable
+primaries. For each backend, three worker processes share one signer and
+database. The test checks that one shared key and six distinct keys produce
+seven signed attempts with contiguous nonces. A fresh client rebroadcasts
+each saved attempt and the recipient receives all seven transfers.
+
+The MySQL suite also upgrades a legacy InnoDB journal twice, preserves a
+finalized entry and its nonce history, injects a signed-write failure, and
+verifies recovery from a lost acknowledgment after a real commit. The
+PostgreSQL suite exercises the same write and commit failures. The SQLite
+suite verifies prepared-attempt recovery and nonce reuse after an aborted
+insert. The journal CLI lists stored attempts on both SQL servers.
+
+Database failover, hosted CI and live funded network transactions remain
+outside this verification. See the [storage guide](storage.md) for durability settings
+and migration requirements.
+
+### Local SQL preparation benchmarks
+
+Both backends use the same wallet workload with a local signer, a simulated
+chain, and a database on the same host. These are medians of three runs on
+Linux amd64 with Go 1.26.12, `GOMAXPROCS=2`, and `-benchtime=300ms`. Each
+measurement includes signing, the database round trips, and commit. Broadcast
+and blockchain confirmation are outside this workload.
+
+| Store | Time per attempt | Bytes per attempt | Allocations per attempt |
+| --- | ---: | ---: | ---: |
+| PostgreSQL 16.4 | 4.99 ms | 74,324 | 1,062 |
+| MySQL 8.4.8 | 8.95 ms | 65,912 | 981 |
+
+## v0.4.0 baseline
+
 The migration baseline is `42ec690`. The baseline Go tests, vet and binding
 generation checks passed in all seven workspace modules on Go 1.27.4.
 The redesigned workspace passes the Go test suite and race detector with integration services enabled. The six optional Go modules also build individually with workspace mode disabled and local SDK replacements.
@@ -14,7 +55,7 @@ SQLite tests cover reopening a prepared attempt. Redis 7.4.7 tests cover the
 legacy journal and allocator with AOF configured to fsync each write. Foundry
 1.10.1 tests cover local Anvil startup, fork caching and CLI deployment. The CLI integration test also lists prepared entries against the migrated PostgreSQL schema.
 
-## Benchmarks
+### Benchmarks
 
 The same wallet-level benchmarks ran on the baseline and redesign using Go
 1.27.4, Linux amd64 and `GOMAXPROCS=2`. Values are medians of three samples,
@@ -38,7 +79,7 @@ measurements do not distinguish local signing time, simulated execution
 overhead or the database round trips and fsync latency inside SQL preparation.
 The CPU profile of memory preparation had `runtime.cgocall` as its largest flat sample at 15.45%, with the remaining samples spread across runtime and application work. Dedicated ABI, event, large-history, HSM, and contention benchmarks remain open.
 
-## Release constraints
+### v0.4.0 release constraints
 
 - The PostgreSQL tests use one primary. Failover and replica fencing require
   independent validation. Redis and MySQL remain legacy storage paths.

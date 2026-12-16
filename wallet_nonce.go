@@ -2,7 +2,6 @@ package evmkit
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -10,78 +9,13 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-func (s *accountState) checkTransaction(ctx context.Context, requested *sql.Tx) error {
-	if s.preparing == nil || s.preparing == requested {
-		return nil
-	}
-
-	var value int
-
-	err := s.preparing.QueryRowContext(ctx, "SELECT 1").Scan(&value)
-	switch {
-	case errors.Is(err, sql.ErrTxDone):
-		s.preparing = nil
-		s.initialized = false
-		s.next = 0
-
-		return nil
-	case err != nil:
-		return journalError(err)
-	default:
-		return journalError(errors.New("an earlier Prepare SQL transaction must commit or roll back"))
-	}
-}
-
-func (w *Wallet) reserve(ctx context.Context, s *accountState, from common.Address, o txOptions, dry, repair bool) (uint64, bool, error) {
-	if o.nonce != nil {
-		if *o.nonce == math.MaxUint64 {
-			return 0, false, ErrNonceExhausted
-		}
-
-		return *o.nonce, false, nil
-	}
-
-	if dry {
-		n, err := w.c.Nonce(ctx, from)
-		return max(n, s.next), false, err
-	}
-
-	if w.c.nonce != nil {
-		n, err := w.c.nonce.Next(ctx, from)
-		if err == nil && n == math.MaxUint64 {
-			w.c.nonce.Done(from, n, false)
-			return 0, false, ErrNonceExhausted
-		}
-
-		return n, err == nil, err
-	}
-
-	if !s.initialized && s.preparing == nil {
-		if err := w.resync(ctx, s, from, repair, false, o.sqlTx); err != nil {
-			return 0, false, err
-		}
-	}
-
-	if s.next == math.MaxUint64 {
-		return 0, false, ErrNonceExhausted
-	}
-
-	return s.next, false, nil
-}
-
-func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Address, repair, fill bool, tx *sql.Tx) error {
+func (w *Wallet) resync(ctx context.Context, from common.Address, fill bool) error {
 	n, err := w.c.Nonce(ctx, from)
 	if err != nil {
 		return err
 	}
 
-	var open []Entry
-	if tx != nil {
-		open, err = w.c.journal.(TransactionalJournal).OpenInTx(ctx, tx, from)
-	} else {
-		open, err = w.c.journal.Open(ctx, from)
-	}
-
+	open, err := w.c.store.Open(ctx, from)
 	if err != nil {
 		return journalError(err)
 	}
@@ -90,8 +24,6 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 	if err != nil {
 		return err
 	}
-
-	next = max(next, s.next)
 
 	if next-n > 1024 {
 		return fmt.Errorf("%w: journal nonce span exceeds 1024; repair manually", ErrJournal)
@@ -104,10 +36,8 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 				return err
 			}
 
-			if repair {
-				if err = w.broadcast(ctx, p, false); err != nil && !errors.Is(err, ErrNonceTooLow) {
-					return err
-				}
+			if err = w.broadcast(ctx, p, false); err != nil && !errors.Is(err, ErrNonceTooLow) {
+				return err
 			}
 
 			continue
@@ -117,13 +47,10 @@ func (w *Wallet) resync(ctx context.Context, s *accountState, from common.Addres
 			return fmt.Errorf("%w: nonce %d is missing below journal head %d", ErrNonceConflict, nonce, next)
 		}
 
-		if err = w.fillGap(ctx, s, from, nonce); err != nil {
+		if err = w.fillGap(ctx, from, nonce); err != nil {
 			return fmt.Errorf("evmkit: fill nonce %d: %w", nonce, err)
 		}
 	}
-
-	s.next = max(s.next, next)
-	s.initialized = repair || len(entries) == 0
 
 	return nil
 }
@@ -154,10 +81,6 @@ func (w *Wallet) Repair(ctx context.Context, opts ...RepairOption) error {
 		return fmt.Errorf("%w: repair requires a signer", ErrNoSigner)
 	}
 
-	if w.c.nonce != nil {
-		return ErrCustomNonceManager
-	}
-
 	ctx, done, err := w.c.activity(ctx)
 	if err != nil {
 		return err
@@ -172,18 +95,10 @@ func (w *Wallet) Repair(ctx context.Context, opts ...RepairOption) error {
 	}
 	defer state.unlock()
 
-	if err = state.checkTransaction(ctx, nil); err != nil {
-		return err
-	}
-
-	if err = w.flushBlocked(ctx, state, true); err != nil {
-		return err
-	}
-
-	return w.resync(ctx, state, from, true, fill, nil)
+	return w.resync(ctx, from, fill)
 }
 
-func (w *Wallet) fillGap(ctx context.Context, state *accountState, from common.Address, nonce uint64) error {
+func (w *Wallet) fillGap(ctx context.Context, from common.Address, nonce uint64) error {
 	tx := Tx{
 		To:  from,
 		Gas: 21_000,
@@ -206,36 +121,27 @@ func (w *Wallet) fillGap(ctx context.Context, state *accountState, from common.A
 		return entry, err
 	}
 
-	var entry Entry
-	if w.c.store != nil {
-		entry, err = w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
-			entries, err := account.ByNonce(ctx, nonce)
-			if err != nil {
-				return Entry{}, journalError(err)
-			}
-
-			if len(entries) != 0 {
-				return Entry{}, ErrNonceConflict
-			}
-
-			network, err := w.c.Nonce(ctx, from)
-			if err != nil {
-				return Entry{}, err
-			}
-
-			if nonce < network {
-				return Entry{}, ErrNonceTooLow
-			}
-
-			return build()
-		})
-	} else {
-		entry, err = build()
-		if err == nil {
-			err = w.persist(ctx, state, entry, true)
+	entry, err := w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
+		entries, err := account.ByNonce(ctx, nonce)
+		if err != nil {
+			return Entry{}, journalError(err)
 		}
-	}
 
+		if len(entries) != 0 {
+			return Entry{}, ErrNonceConflict
+		}
+
+		network, err := w.c.Nonce(ctx, from)
+		if err != nil {
+			return Entry{}, err
+		}
+
+		if nonce < network {
+			return Entry{}, ErrNonceTooLow
+		}
+
+		return build()
+	})
 	if err != nil {
 		return err
 	}
@@ -290,7 +196,7 @@ func (c *Client) PlanRepair(ctx context.Context, from common.Address) (RecoveryP
 		return plan, err
 	}
 
-	entries, err := c.journal.Open(ctx, from)
+	entries, err := c.store.Open(ctx, from)
 	if err != nil {
 		return plan, journalError(err)
 	}

@@ -140,7 +140,7 @@ func TestPendingReturnsMinedRevertWithReceipt(t *testing.T) {
 
 	bytecode := common.FromHex("0x6005600c60003960056000f360006000fd")
 
-	deployment, deploymentErr := wallet.Deploy(t.Context(), bytecode)
+	deployment, deploymentErr := wallet.DeployCode(t.Context(), bytecode)
 	if deploymentErr != nil {
 		t.Fatal(deploymentErr)
 	}
@@ -171,8 +171,8 @@ func TestPendingReturnsMinedRevertWithReceipt(t *testing.T) {
 }
 
 func TestFinalizedWaitSettlesPaymentInJournal(t *testing.T) {
-	journal := evmkit.NewMemoryJournal()
-	chain := evmtest.New(t, evmkit.WithJournal(journal))
+	journal := evmkit.NewMemoryStore(1337)
+	chain := evmtest.New(t, evmkit.WithStore(journal))
 	alice, bob := chain.Account("alice"), chain.Account("bob")
 	w := chain.Client().WithSigner(alice)
 
@@ -203,8 +203,8 @@ func TestFinalizedWaitSettlesPaymentInJournal(t *testing.T) {
 	}
 }
 
-func TestSpeedUpRefusesAnotherPaymentAtSameNonce(t *testing.T) {
-	chain := evmtest.New(t, evmkit.WithJournal(evmkit.NewMemoryJournal()))
+func TestPreparationRejectsAnotherPaymentAtSameNonce(t *testing.T) {
+	chain := evmtest.New(t)
 	w := chain.Client().WithSigner(chain.Account("alice"))
 	bob, carol := chain.Account("bob"), chain.Account("carol")
 
@@ -222,17 +222,8 @@ func TestSpeedUpRefusesAnotherPaymentAtSameNonce(t *testing.T) {
 		To:    carol.Address(),
 		Value: units.Ether("2"),
 	}, evmkit.Key("carol"), evmkit.Nonce(signed.Nonce()))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	first, err := w.Pending(t.Context(), "bob")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if next, err := first.SpeedUp(t.Context()); next != nil || !errors.Is(err, evmkit.ErrReplaced) {
-		t.Fatalf("speed up = %v, %v", next, err)
+	if !errors.Is(err, evmkit.ErrNonceConflict) {
+		t.Fatalf("explicit nonce conflict = %v", err)
 	}
 
 	retried, retriedErr := w.Send(t.Context(), payment, evmkit.Key("bob"))

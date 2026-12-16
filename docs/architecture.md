@@ -1,6 +1,6 @@
 # Architecture and migration inventory
 
-The migration baseline is commit `42ec690`. The checkout contains seven Go
+The migration baseline is commit `42ec690`. The baseline contained seven Go
 modules. The SDK, contract and token helpers, chain configuration, middleware,
 events, gas, units, ERC-4337 and evmtest share the root module. The CLI, custom vet
 tool, SQL journal, Redis journal, Redis nonce allocator and optional signers
@@ -10,7 +10,7 @@ have separate modules.
 | --- | --- | --- |
 | Client and RPC | Dial and explicit configuration, chain presets, HTTP and WebSocket, failover and quorum, batching and go-ethereum adapters | Verify providers before routing. Initialize transaction infrastructure only for live wallets. |
 | Wallet and fees | Simulation and estimation, explicit ceilings, raw and typed submission, legacy, access-list, dynamic, blob and set-code transactions, deploy, replacement and cancellation | Return submission errors directly. Retain attempt identity after signing and distinguish rejected, unknown and acknowledged submissions. |
-| Nonces and journal | Client-local allocator, local and node adapters, Redis allocator, in-memory journal and SQL/Redis journals | Coordinate key lookup, nonce selection, signing and persistence atomically. Retain legacy adapters during migration. Require authorization for gap-filling transfers. |
+| Nonces and journal | Client-local allocator, local and node adapters, Redis allocator, in-memory journal and SQL/Redis journals | Coordinate key lookup, nonce selection, signing and persistence atomically. Route all managed preparation through the transaction store. Require authorization for gap-filling transfers. |
 | Recovery | Key lookup, persisted bytes, replacement links, canonical receipt polling and reorg tracking | Preserve history and distinguish database commit uncertainty from RPC broadcast uncertainty. Keep inspection separate from repair. |
 | Contracts | Dynamic ABI, verified ABI, native and go-ethereum generation, tuples, typed errors, artifact deployments and typed indexed filters | Route generated writes through the wallet's result/error API. Keep ABI-only deployment disabled. |
 | Tokens and values | ERC-20, ERC-721, ERC-1155, ERC-4626, ERC-6909, wrapped native, Permit and Permit2. Strict address parsing and decimal arithmetic | Align writes and constructor naming. Document ERC-20 compatibility and amount parsing boundaries. |
@@ -22,8 +22,7 @@ The baseline SQL journal commits entries independently of nonce allocation.
 A client-local lock cannot coordinate distinct processes. The legacy
 caller-owned SQL transaction can also expose signed bytes before the caller
 commits. Redis uses separate allocator and journal operations. A crash
-between them can leave an unrecoverable reservation. These are deployment
-constraints for the legacy adapters.
+between them can leave an unrecoverable reservation. The unified store replaces these preparation paths.
 
 The existing tests cover transfers, contract deployment, typed transactions,
 lost RPC responses, reorgs and legacy SQLite commit and rollback. The missing
@@ -37,7 +36,7 @@ no Go benchmarks.
 A live client either owns a memory store or uses the application's store.
 Wallets perform input checks, simulation and fee estimation before asking the
 store to prepare an attempt. The store reads the sender's key and nonce history
-and controls which caller may sign the next attempt. PostgreSQL takes a lock on
+and controls which caller may sign the next attempt. PostgreSQL and MySQL lock
 the chain and sender row. SQLite uses its writer lock. Memory uses a separate
 lock for each sender in a shared store instance.
 
@@ -65,10 +64,9 @@ before deciding to create a new business operation.
 
 ## Boundaries for existing integrations
 
-The legacy SQL outbox option lets the caller manage a separate transaction,
-including its commit and recovery. This path exposes signed bytes before
-commit. Keep it confined to the legacy single-writer deployment. WithStore
-rejects InTx so the store controls the preparation commit boundary.
+The store owns the preparation commit boundary. Applications that must commit
+a business record and the intent to transact together can use an application
+outbox and submit the recorded payload and operation key after commit.
 
 The native binding generator emits one concrete binding. It uses the existing
 ABI engine for packing, decoding and registered revert selectors. Event

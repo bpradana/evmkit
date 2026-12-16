@@ -23,8 +23,6 @@ IMPORTS = {
     "fmt": "fmt",
     "middleware": "github.com/bpradana/evmkit/middleware",
     "os": "os",
-    "redis": "github.com/redis/go-redis/v9",
-    "redisjournal": "github.com/bpradana/evmkit/journal/redis",
     "signer": "github.com/bpradana/evmkit/signer",
     "slog": "log/slog",
     "sql": "database/sql",
