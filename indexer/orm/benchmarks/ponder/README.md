@@ -31,3 +31,16 @@ for Ponder. That includes application startup, schema setup, historical RPC
 fetching, and durable projection writes. The runner polls readiness every
 100 ms and validates committed rows outside the timed interval. Public
 provider load and caching can vary across runs.
+
+The Go workload reports the count and cumulative duration of canonical
+rechecks and block commits. To include an instrumented earlier build, set
+`BENCH_BASELINE_BINARY` to its executable path. It must run the same
+projection and emit the same timing JSON. The runner rotates the order
+of all three engines between trials and checks every projection.
+
+In three trials on dRPC and PostgreSQL 16.4, the finalized-range build
+took 2.67 s median, the instrumented v0.6.0 baseline took 6.40 s, and
+Ponder 0.18.10 took 5.27 s. They issued 42, 72, and 44 JSON-RPC calls per
+trial, respectively, with zero RPC failures. Every trial matched all
+1,566 reference rows. The Go build used 1.26.12 and Ponder used Node.js
+24.22.3.

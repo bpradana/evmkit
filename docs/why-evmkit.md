@@ -105,20 +105,22 @@ use the same public RPC endpoint and local PostgreSQL server.
 
 The fixed range was Ethereum mainnet blocks **24,000,000–24,000,031**.
 Both indexers read through dRPC and wrote the same projection to
-PostgreSQL 16.4. Each timed run used a fresh database. Three trials alternated
+PostgreSQL 16.4. Each timed run used a fresh database. Three trials rotated
 engine order, and every trial produced the same 1,566 rows as the reference
 query, including block number, log identity, sender, recipient, and amount.
 
-| Indexer | Median cold backfill | Median JSON-RPC calls | Verified rows per trial |
+| Indexer | Median cold backfill | Median JSON-RPC calls | Median canonical recheck time |
 | --- | ---: | ---: | ---: |
-| evmkit, Go 1.26.12 | 6.52 s | 72 | 1,566 |
-| Ponder 0.18.10, Node.js 24.22.3 | 4.72 s | 44 | 1,566 |
+| evmkit v0.6.1, finalized range verification, Go 1.26.12 | 2.67 s | 42 | 0.28 s |
+| evmkit v0.6.0, per-block verification with timing added | 6.40 s | 72 | 3.89 s |
+| Ponder 0.18.10, Node.js 24.22.3 | 5.27 s | 44 | — |
 
-Ponder finished this cold backfill faster and used fewer RPC calls. Use that
-result when startup-to-first-query latency is the deciding factor for a
-similar workload. Choose evmkit when you want the projection to run in
-your Go service and commit directly through the transaction your Go
-repositories already use.
+On this workload, evmkit cut cold-backfill time by 58% from its v0.6.0
+baseline and took 49% less time than Ponder. The backfill verified all parent
+links and rechecked the canonical tail of each finalized range. Two tail
+checks covered the same 32 blocks with the same per-block application and
+checkpoint commits. This is a useful path for Go services that want a fast
+backfill and direct writes through their existing Go repositories.
 
 The timings include process startup, schema setup, fetching, and commits.
 They end at successful `SyncTo` exit for evmkit and historical readiness for

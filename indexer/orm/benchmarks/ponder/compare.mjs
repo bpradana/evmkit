@@ -7,6 +7,7 @@ import pg from "pg";
 
 const upstream = process.env.BENCH_UPSTREAM;
 const adminURL = process.env.BENCH_ADMIN_DSN;
+const baseline = process.env.BENCH_BASELINE_BINARY;
 assert(upstream && adminURL, "set BENCH_UPSTREAM and BENCH_ADMIN_DSN");
 
 const referenceQuery = {
@@ -100,8 +101,10 @@ async function trial(engine, n) {
     requests = calls = rpcFailures = 0;
     const started = performance.now();
     let elapsed;
-    child = engine === "evmkit"
-      ? spawn("./evmkit-bench", [], { env: { ...process.env, BENCH_RPC: rpc, DATABASE_URL: dsn.href } })
+    child = engine !== "ponder"
+      ? spawn(engine === "baseline" ? baseline : "./evmkit-bench", [], {
+        env: { ...process.env, BENCH_RPC: rpc, DATABASE_URL: dsn.href },
+      })
       : spawn("./node_modules/.bin/ponder", ["start", "--schema", "public", "--hostname", "127.0.0.1", "--port", String(port)], {
         env: { ...process.env, BENCH_RPC: rpc, DATABASE_URL: dsn.href, PONDER_TELEMETRY_DISABLED: "1" },
       });
@@ -110,7 +113,7 @@ async function trial(engine, n) {
       stream.on("data", (data) => { childLog = (childLog + data).slice(-10000); });
     }
 
-    if (engine === "evmkit") {
+    if (engine !== "ponder") {
       const [code] = await exited;
       assert.equal(code, 0, childLog);
       elapsed = performance.now() - started;
@@ -134,7 +137,8 @@ async function trial(engine, n) {
     const counters = { requests, calls, rpcFailures };
     const actual = await db.query("SELECT id,block_number,sender,recipient,amount FROM public.transfers");
     assert.deepEqual(sortRows(actual.rows), expected);
-    console.log(JSON.stringify({ engine, trial: n, seconds: elapsed / 1000, ...counters }));
+    const phases = engine === "ponder" ? undefined : JSON.parse(childLog.trim());
+    console.log(JSON.stringify({ engine, trial: n, seconds: elapsed / 1000, ...counters, phases }));
   } catch (err) {
     console.error(childLog);
     throw err;
@@ -152,7 +156,9 @@ async function trial(engine, n) {
 try {
   const trials = Number(process.env.BENCH_TRIALS ?? 3);
   for (let n = 1; n <= trials; n++) {
-    for (const engine of n % 2 ? ["evmkit", "ponder"] : ["ponder", "evmkit"]) {
+    const engines = baseline ? ["baseline", "evmkit", "ponder"] : ["evmkit", "ponder"];
+    const offset = (n - 1) % engines.length;
+    for (const engine of [...engines.slice(offset), ...engines.slice(0, offset)]) {
       await trial(engine, n);
     }
   }

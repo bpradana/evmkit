@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -61,9 +62,25 @@ func run(ctx context.Context, endpoint, dsn string) error {
 		return err
 	}
 
+	type phase struct {
+		Count        int     `json:"count"`
+		Milliseconds float64 `json:"milliseconds"`
+	}
+
+	phases := make(map[string]phase)
+
 	idx, err := indexer.New(client, db, indexer.Config{
 		Name:       "usdc",
 		BlockRange: 32,
+		Observe: func(o indexer.Observation) {
+			switch o.Operation {
+			case "canonical_recheck", "block_commit":
+				p := phases[o.Operation]
+				p.Count++
+				p.Milliseconds += o.Duration.Seconds() * 1_000
+				phases[o.Operation] = p
+			}
+		},
 	})
 	if err != nil {
 		return err
@@ -85,5 +102,9 @@ func run(ctx context.Context, endpoint, dsn string) error {
 		return err
 	}
 
-	return idx.SyncTo(ctx, last)
+	if err := idx.SyncTo(ctx, last); err != nil {
+		return err
+	}
+
+	return json.NewEncoder(os.Stdout).Encode(phases)
 }

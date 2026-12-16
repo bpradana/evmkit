@@ -93,7 +93,7 @@ Directory generation searches for JSON artifacts with ABI arrays and derives one
 For reproducible generation, place this directive in the package that owns the bindings and pin the CLI module version your project uses.
 
 ```go
-//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.6.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
+//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.6.1 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
 ```
 
 Native bindings include method NatSpec notices when the artifact provides them. Events with indexed fields also have a typed `FilteredEvents` method. Pass a slice of accepted values for each field, or nil for a wildcard.

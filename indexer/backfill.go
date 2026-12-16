@@ -8,6 +8,33 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
+// A finalized range's canonical tail commits to every ancestor through
+// parent hashes. Verify the entire path before applying any block.
+func (i *Indexer[T]) verifyFinalizedRange(ctx context.Context, blocks []fetchedBlock, checkpoint *Checkpoint) error {
+	for n, block := range blocks {
+		if block.err != nil {
+			return block.err
+		}
+
+		var parent common.Hash
+
+		switch {
+		case n > 0:
+			parent = blocks[n-1].header.Hash()
+		case checkpoint != nil:
+			parent = checkpoint.Hash
+		default:
+			continue
+		}
+
+		if block.header.ParentHash != parent {
+			return fmt.Errorf("%w: block %d does not extend %s", ErrCanonical, block.header.Number, parent)
+		}
+	}
+
+	return i.verifyHeader(ctx, blocks[len(blocks)-1].header)
+}
+
 // Fetch numeric ranges only with an explicit finalized/safe policy and a
 // provider trusted to return complete, consistent history. The default path
 // queries by block hash so an empty answer is scoped to one fork.

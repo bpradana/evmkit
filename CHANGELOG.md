@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.1
+
+- Verify finalized backfill ranges through their parent hashes and one canonical tail check per range. Application writes and checkpoints continue to commit in one transaction per block.
+- Record a 2.67 s median for the Ethereum mainnet USDC backfill, compared with 6.40 s for the instrumented v0.6.0 baseline and 5.27 s for Ponder 0.18.10. Every trial matched all 1,566 reference rows.
+
+[Indexer guide](https://github.com/bpradana/evmkit/blob/v0.6.1/docs/indexer.md) · [Mainnet benchmark](https://github.com/bpradana/evmkit/blob/v0.6.1/docs/why-evmkit.md#ethereum-mainnet-indexer-benchmark)
+
 ## v0.6.0
 
 - Embed a typed EVM event indexer with atomic checkpoints, live and historical synchronization, bounded optimistic rollback, discovery, and replay.

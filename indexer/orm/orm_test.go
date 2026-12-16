@@ -957,6 +957,165 @@ func TestRangeFallbackFromProviderLimit(t *testing.T) {
 	}
 }
 
+func TestRangeCanonicalVerification(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		finality    indexer.Finality
+		badParent   bool
+		changedTail bool
+		rechecks    int
+	}{
+		{
+			name:     "finalized range",
+			finality: indexer.Finalized,
+			rechecks: 1,
+		},
+		{
+			name:     "safe range",
+			finality: indexer.Safe,
+			rechecks: 4,
+		},
+		{
+			name:      "broken ancestry",
+			finality:  indexer.Finalized,
+			badParent: true,
+		},
+		{
+			name:        "changed tail",
+			finality:    indexer.Finalized,
+			changedTail: true,
+			rechecks:    1,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, _ := postgresFixture(t)
+			ctx := t.Context()
+			chain := evmtest.New(t)
+			address, first, _ := registryEvent(t, chain)
+			chain.Mine(3)
+
+			tail := first + 3
+
+			var tailReads atomic.Int32
+
+			provider := func(next evmkit.Handler) evmkit.Handler {
+				return func(ctx context.Context, req *evmkit.Request) (*evmkit.Response, error) {
+					if req.Method != "eth_getBlockByNumber" {
+						return next(ctx, req)
+					}
+
+					rawTag, err := json.Marshal(req.Params[0])
+					if err != nil {
+						return nil, err
+					}
+
+					tag := string(rawTag)
+					if tag == `"finalized"` || tag == `"safe"` {
+						copy := *req
+						copy.Params = slices.Clone(req.Params)
+						copy.Params[0] = "latest"
+
+						return next(ctx, &copy)
+					}
+
+					brokenParent := test.badParent && tag == fmt.Sprintf(`"0x%x"`, first+1)
+
+					var changedTail bool
+					if test.changedTail && tag == fmt.Sprintf(`"0x%x"`, tail) {
+						fullBlock, err := json.Marshal(req.Params[1])
+						if err != nil {
+							return nil, err
+						}
+
+						changedTail = string(fullBlock) == "false" && tailReads.Add(1) == 2
+					}
+
+					res, err := next(ctx, req)
+					if err != nil || res.Err != nil || !brokenParent && !changedTail {
+						return res, err
+					}
+
+					var block map[string]json.RawMessage
+					if err := json.Unmarshal(res.Result, &block); err != nil {
+						return nil, err
+					}
+
+					if brokenParent {
+						block["parentHash"] = json.RawMessage(`"0x0000000000000000000000000000000000000000000000000000000000000000"`)
+					} else {
+						block["extraData"] = json.RawMessage(`"0x01"`)
+					}
+
+					res.Result, err = json.Marshal(block)
+
+					return res, err
+				}
+			}
+
+			client, err := evmkit.Dial(ctx, chain.URL(), evmkit.WithTransport(chain.Transport()), evmkit.WithMiddleware(provider))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Cleanup(func() {
+				_ = client.Close()
+			})
+
+			var rechecks, handled int
+
+			idx, err := indexer.New(client, db, indexer.Config{
+				Name:       "range",
+				Finality:   test.finality,
+				BlockRange: 4,
+				Observe: func(o indexer.Observation) {
+					if o.Operation == "canonical_recheck" {
+						rechecks++
+					}
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := idx.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			event := registry.OnHashRegistered(func(context.Context, *sql.Tx, contract.Event[registry.HashRegisteredEvent]) error {
+				handled++
+
+				return nil
+			})
+			if err := idx.Register(registry.Index(address, first, event)); err != nil {
+				t.Fatal(err)
+			}
+
+			err = idx.SyncTo(ctx, tail)
+
+			status, statusErr := idx.Status(ctx)
+			if statusErr != nil {
+				t.Fatal(statusErr)
+			}
+
+			if rechecks != test.rechecks {
+				t.Fatalf("rechecks = %d, want %d", rechecks, test.rechecks)
+			}
+
+			if test.badParent || test.changedTail {
+				if !errors.Is(err, indexer.ErrCanonical) || handled != 0 || status.Checkpoint != nil {
+					t.Fatalf("mismatch: err = %v, handled = %d, checkpoint = %v", err, handled, status.Checkpoint)
+				}
+
+				return
+			}
+
+			if err != nil || handled != 1 || status.Checkpoint == nil || status.Checkpoint.Number != tail {
+				t.Fatalf("sync: err = %v, handled = %d, checkpoint = %v", err, handled, status.Checkpoint)
+			}
+		})
+	}
+}
+
 func TestCrashBeforeBlockCommit(t *testing.T) {
 	db, dsn := postgresFixture(t)
 

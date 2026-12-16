@@ -241,10 +241,14 @@ Use provider endpoints that serve historical block headers and complete logs
 for the same chain. Exact block hash queries are the default. Optional
 `BlockRange` backfills group compatible requests in finalized or safe mode.
 The log stream splits provider-limited ranges. The indexer adjusts the outer
-window based on density and checks fetched hashes and canonical headers
-before committing. A provider can omit logs without reporting an error.
-Numeric ranges require consistent provider history across requests. A
-single block above provider capacity halts with its block context.
+window based on density. For a finalized range, it verifies every parent
+link and rechecks the canonical tail after fetching logs, before committing
+any block in the window. The tail hash commits to the ancestry of the
+window. Safe mode rechecks each block before committing. Each database
+transaction still commits one block. A provider can omit logs without
+reporting an error. Numeric ranges require complete, consistent provider
+history and reliable finality tags. A single block above provider capacity
+halts with its block context.
 
 Start with four fetch workers. Application handlers run sequentially and
 should keep transactions short. `Config.Observe` reports bounded operation

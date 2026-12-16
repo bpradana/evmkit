@@ -141,6 +141,8 @@ func (i *Indexer[T]) sync(ctx context.Context, start uint64, owner string, check
 
 		count := int(min(*eligible-start+1, uint64(batchSize)))
 
+		finalizedRange := rangeSize > 0 && i.cfg.Finality.mode == 0
+
 		fetched := i.fetchBatch(ctx, start, count, dynamic || rangeSize > 0)
 		if rangeSize > 0 {
 			density, err := i.fetchRange(ctx, start, fetched)
@@ -156,6 +158,12 @@ func (i *Indexer[T]) sync(ctx context.Context, start uint64, owner string, check
 			rangeSize = nextRange(rangeSize, i.cfg.BlockRange, density)
 		}
 
+		if finalizedRange {
+			if err := i.verifyFinalizedRange(ctx, fetched, checkpoint); err != nil {
+				return err
+			}
+		}
+
 		for _, data := range fetched {
 			if data.err != nil {
 				return data.err
@@ -164,7 +172,7 @@ func (i *Indexer[T]) sync(ctx context.Context, start uint64, owner string, check
 			h := data.header
 
 			number := h.Number.Uint64()
-			if checkpoint != nil && h.ParentHash != checkpoint.Hash {
+			if !finalizedRange && checkpoint != nil && h.ParentHash != checkpoint.Hash {
 				return fmt.Errorf("%w: block %d does not extend checkpoint %s", ErrCanonical, number, checkpoint.Hash)
 			}
 
@@ -182,13 +190,10 @@ func (i *Indexer[T]) sync(ctx context.Context, start uint64, owner string, check
 				}
 			}
 
-			current, err := i.header(ctx, number)
-			if err != nil {
-				return err
-			}
-
-			if current.Hash() != h.Hash() {
-				return fmt.Errorf("%w: block %d changed while fetching", ErrCanonical, number)
+			if !finalizedRange {
+				if err := i.verifyHeader(ctx, h); err != nil {
+					return err
+				}
 			}
 
 			started := time.Now()
@@ -212,6 +217,26 @@ func (i *Indexer[T]) sync(ctx context.Context, start uint64, owner string, check
 		}
 
 		start += uint64(count)
+	}
+
+	return nil
+}
+
+func (i *Indexer[T]) verifyHeader(ctx context.Context, expected *types.Header) (err error) {
+	started := time.Now()
+	defer func() {
+		i.observe("canonical_recheck", started, 1, err)
+	}()
+
+	number := expected.Number.Uint64()
+
+	current, err := i.header(ctx, number)
+	if err != nil {
+		return err
+	}
+
+	if current.Hash() != expected.Hash() {
+		return fmt.Errorf("%w: block %d changed while fetching", ErrCanonical, number)
 	}
 
 	return nil
