@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1
+
+- Estimate gas for cancellation and authorized nonce-gap fills, with a 21,000 minimum. The estimate can include rollup posting costs and execution by EIP-7702-delegated senders.
+- Read pending and confirmed nonces outside the store transaction for raw submission, gap repair, and authorization reconciliation. The store still atomically allocates, signs, and persists managed attempts.
+- Cover rollup-style gas estimates, delegated cancellation, and nonce lookup placement with regression tests.
+
 ## v1.0.0
 
 - Establish the v1 compatibility policy for documented Go APIs and CLI behavior. The SDK and five optional modules retain their existing import paths and require Go 1.26 or later.

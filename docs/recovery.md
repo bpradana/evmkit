@@ -51,3 +51,11 @@ business rules that require on-chain enforcement.
 
 `SendAndWait` may return a `*evmkit.TransactionError` with the signed nonce and
 hash. Its cause remains available through `errors.Is` and `errors.As`.
+
+## Recovery gas
+
+Cancellation and authorized nonce-gap fills estimate the gas for the
+zero-value self-transfer and use 21,000 as a minimum. Rollups may include L1 posting costs in the estimate.
+A self-transfer from an EIP-7702-delegated sender can execute its delegated
+code. An estimation failure returns before the recovery attempt is signed or
+saved.

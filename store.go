@@ -145,7 +145,9 @@ func (j *MemoryJournal) Update(ctx context.Context, from common.Address, prepare
 	return e, nil
 }
 
-func (w *Wallet) storeNonce(ctx context.Context, account AccountStore, network uint64, o txOptions) (uint64, error) {
+var errLatestNonceRequired = errors.New("evmkit: latest nonce required for authorization reconciliation")
+
+func storeNonce(ctx context.Context, account AccountStore, network uint64, latest *uint64, o txOptions) (uint64, error) {
 	next, err := account.NextNonce(ctx)
 	if err != nil {
 		return 0, err
@@ -174,16 +176,15 @@ func (w *Wallet) storeNonce(ctx context.Context, account AccountStore, network u
 				}
 
 				if sender == attempt.From {
-					latest, err := w.c.Nonce(ctx, sender, Latest)
-					if err != nil {
-						return 0, err
+					if latest == nil {
+						return 0, errLatestNonceRequired
 					}
 
-					if latest <= attempt.Nonce {
+					if *latest <= attempt.Nonce {
 						return 0, fmt.Errorf("%w: wait for self-sponsored authorization at nonce %d to settle", ErrNonceConflict, attempt.Nonce)
 					}
 
-					network = max(network, latest)
+					network = max(network, *latest)
 
 					break
 				}

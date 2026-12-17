@@ -682,7 +682,7 @@ func (p *Pending) replaceLocked(ctx context.Context, cancel bool, o bumpOptions)
 		from := p.entry.From
 		to = &from
 		tx = Tx{
-			Gas:         21_000,
+			To:          from,
 			BlobSidecar: tx.BlobSidecar,
 		}
 	}
@@ -695,6 +695,13 @@ func (p *Pending) replaceLocked(ctx context.Context, cancel bool, o bumpOptions)
 
 		if err := w.c.checkFeeCap(tx.MaxFeePerBlobGas); err != nil {
 			return nil, err
+		}
+	}
+
+	if cancel {
+		tx.Gas, err = w.recoveryGasLimit(ctx, tx)
+		if err != nil {
+			return nil, fmt.Errorf("evmkit: estimate cancellation gas: %w", err)
 		}
 	}
 

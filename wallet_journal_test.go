@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"sync/atomic"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/bpradana/evmkit/evmtest"
 	"github.com/bpradana/evmkit/units"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 type failingJournal struct {
@@ -163,4 +165,59 @@ func (r recordingBroadcasts) RoundTrip(ctx context.Context, endpoint string, bod
 	}
 
 	return r.Transport.RoundTrip(ctx, endpoint, body)
+}
+
+type nonceCheckingStore struct {
+	*evmkit.MemoryJournal
+	preparing atomic.Bool
+}
+
+func (s *nonceCheckingStore) Update(ctx context.Context, from common.Address, prepare func(evmkit.AccountStore) (evmkit.Entry, error)) (evmkit.Entry, error) {
+	return s.MemoryJournal.Update(ctx, from, func(account evmkit.AccountStore) (evmkit.Entry, error) {
+		s.preparing.Store(true)
+		defer s.preparing.Store(false)
+
+		return prepare(account)
+	})
+}
+
+func (s *nonceCheckingStore) checkNonce(t *testing.T, next evmkit.Handler) evmkit.Handler {
+	return func(ctx context.Context, req *evmkit.Request) (*evmkit.Response, error) {
+		if req.Method == "eth_getTransactionCount" && s.preparing.Load() {
+			t.Error("nonce RPC ran inside Store.Update")
+		}
+
+		return next(ctx, req)
+	}
+}
+
+func TestSendRawReadsNonceOutsideStore(t *testing.T) {
+	store := &nonceCheckingStore{
+		MemoryJournal: evmkit.NewMemoryStore(1337),
+	}
+	middleware := func(next evmkit.Handler) evmkit.Handler {
+		return store.checkNonce(t, next)
+	}
+	chain := evmtest.New(t, evmkit.WithStore(store), evmkit.WithMiddleware(middleware))
+	ctx := t.Context()
+	alice := chain.Account("alice")
+	to := chain.Account("bob").Address()
+
+	signed, err := alice.SignTx(ctx, types.NewTx(&types.LegacyTx{
+		To:       &to,
+		Gas:      21_000,
+		GasPrice: units.Gwei(2),
+	}), new(big.Int).SetUint64(chain.Client().ChainID()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := chain.Client().WithSigner(alice).SendRaw(ctx, signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if hash, err := p.Hash(); err != nil || hash != signed.Hash() {
+		t.Fatalf("raw attempt hash = %s, %v", hash, err)
+	}
 }

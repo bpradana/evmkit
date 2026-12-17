@@ -367,3 +367,44 @@ func TestWaitFindsRecentExternalWinnerAndStopsForOldWinner(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelGasEstimateFailureKeepsOriginalAttempt(t *testing.T) {
+	store := evmkit.NewMemoryStore(1337)
+	failEstimate := false
+	middleware := func(next evmkit.Handler) evmkit.Handler {
+		return func(ctx context.Context, req *evmkit.Request) (*evmkit.Response, error) {
+			if failEstimate && req.Method == "eth_estimateGas" {
+				return nil, evmkit.ErrUnavailable
+			}
+
+			return next(ctx, req)
+		}
+	}
+
+	chain := evmtest.New(t, evmkit.WithStore(store), evmkit.WithMiddleware(middleware), evmkit.WithRetry(0, nil))
+	w := chain.Client().WithSigner(chain.Account("alice"))
+	ctx := t.Context()
+
+	original, err := w.Send(ctx, evmkit.Tx{
+		To: chain.Account("bob").Address(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	failEstimate = true
+
+	if cancelled, err := original.Cancel(ctx); cancelled != nil || !errors.Is(err, evmkit.ErrUnavailable) {
+		t.Fatalf("cancel = %v, %v", cancelled, err)
+	}
+
+	originalHash, err := original.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	attempts, err := store.ByNonce(ctx, w.Address(), original.Nonce())
+	if err != nil || len(attempts) != 1 || attempts[0].Hash != originalHash {
+		t.Fatalf("attempts after failed estimate = %v, %v", attempts, err)
+	}
+}

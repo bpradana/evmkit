@@ -233,6 +233,16 @@ func (w *Wallet) gasLimit(ctx context.Context, tx Tx, call Call, o txOptions) (u
 	return estimate + margin, nil
 }
 
+// Recovery self-transfers can execute code or incur additional rollup gas.
+func (w *Wallet) recoveryGasLimit(ctx context.Context, tx Tx) (uint64, error) {
+	gas, err := w.c.EstimateGas(ctx, txCall(tx.To, tx, false))
+	if err != nil {
+		return 0, err
+	}
+
+	return max(21_000, gas), nil
+}
+
 // Simulate executes the transaction in pending state and estimates gas.
 func (w *Wallet) Simulate(ctx context.Context, tx Tx) (*SimResult, error) {
 	if err := validateTx(tx, false); err != nil {

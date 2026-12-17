@@ -100,8 +100,12 @@ func (w *Wallet) Repair(ctx context.Context, opts ...RepairOption) error {
 
 func (w *Wallet) fillGap(ctx context.Context, from common.Address, nonce uint64) error {
 	tx := Tx{
-		To:  from,
-		Gas: 21_000,
+		To: from,
+	}
+
+	gas, err := w.recoveryGasLimit(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("evmkit: estimate gap-fill gas: %w", err)
 	}
 
 	fees, err := w.c.fees(ctx, tx, txOptions{})
@@ -110,7 +114,7 @@ func (w *Wallet) fillGap(ctx context.Context, from common.Address, nonce uint64)
 	}
 
 	build := func() (Entry, error) {
-		signed, err := w.signTx(ctx, w.transaction(tx, &from, tx.Gas, fees, nonce))
+		signed, err := w.signTx(ctx, w.transaction(tx, &from, gas, fees, nonce))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -121,6 +125,11 @@ func (w *Wallet) fillGap(ctx context.Context, from common.Address, nonce uint64)
 		return entry, err
 	}
 
+	network, err := w.c.Nonce(ctx, from)
+	if err != nil {
+		return err
+	}
+
 	entry, err := w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
 		entries, err := account.ByNonce(ctx, nonce)
 		if err != nil {
@@ -129,11 +138,6 @@ func (w *Wallet) fillGap(ctx context.Context, from common.Address, nonce uint64)
 
 		if len(entries) != 0 {
 			return Entry{}, ErrNonceConflict
-		}
-
-		network, err := w.c.Nonce(ctx, from)
-		if err != nil {
-			return Entry{}, err
 		}
 
 		if nonce < network {

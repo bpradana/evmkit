@@ -77,12 +77,15 @@ then signs and persists the attempt. The balance snapshot is advisory. Funds
 can change between the lookup and broadcast, and the node may reject the
 transaction.
 
-Self-sponsored EIP-7702 delegation depends on the allocated nonce, so its
-simulation and fee estimation run under the lock. Nonce checks also run under
-the lock when reconciling a prior self-sponsored authorization, accepting a
-new raw transaction, or filling a nonce gap.
+Raw submission and nonce-gap repair fetch the pending nonce before entering
+the store transaction. If preparation encounters a prior self-sponsored
+EIP-7702 authorization, it releases the store lock, reads the confirmed nonce,
+and rechecks local attempts after reacquiring the lock.
 
-RPC and remote signing latency during preparation increase the time other
+New self-sponsored EIP-7702 delegation depends on the allocated nonce, so its
+simulation and fee estimation run under the lock. Signing stays inside the
+atomic allocation and persistence window. RPC and remote signing latency
+during that window increase the time other
 replicas wait to prepare transactions for the same chain and sender. Within
 one client, a separate sender lock also covers normal preflight and broadcast.
 Set deadlines and measure contention under the expected workload when sizing

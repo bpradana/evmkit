@@ -157,9 +157,11 @@ func (w *Wallet) sendStoredRaw(ctx context.Context, p *Pending, from common.Addr
 
 	entry.From = from
 
+	network, nonceErr := w.c.Nonce(ctx, from)
+
 	var exact Entry
 
-	e, err := w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
+	e, err := w.updateWithLatestNonce(ctx, from, func(account AccountStore, latest *uint64) (Entry, error) {
 		entries, err := account.ByNonce(ctx, entry.Nonce)
 		if err != nil {
 			return Entry{}, journalError(err)
@@ -176,12 +178,11 @@ func (w *Wallet) sendStoredRaw(ctx context.Context, p *Pending, from common.Addr
 			return Entry{}, ErrNonceConflict
 		}
 
-		network, err := w.c.Nonce(ctx, from)
-		if err != nil {
-			return Entry{}, err
+		if nonceErr != nil {
+			return Entry{}, nonceErr
 		}
 
-		if _, err = w.storeNonce(ctx, account, network, txOptions{
+		if _, err = storeNonce(ctx, account, network, latest, txOptions{
 			nonce: &entry.Nonce,
 		}); err != nil {
 			return Entry{}, err
@@ -312,6 +313,26 @@ func jsonHash(resp *Response, hash *common.Hash) bool {
 	return resp != nil && hash.UnmarshalJSON(resp.Result) == nil
 }
 
+// A prior self-sponsored authorization can require the latest confirmed nonce.
+// Release the store lock before that RPC, then recheck local state under the lock.
+func (w *Wallet) updateWithLatestNonce(ctx context.Context, from common.Address, prepare func(AccountStore, *uint64) (Entry, error)) (Entry, error) {
+	entry, err := w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
+		return prepare(account, nil)
+	})
+	if !errors.Is(err, errLatestNonceRequired) || errors.Is(err, ErrCommitUnknown) {
+		return entry, err
+	}
+
+	latest, err := w.c.Nonce(ctx, from, Latest)
+	if err != nil {
+		return Entry{}, err
+	}
+
+	return w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
+		return prepare(account, &latest)
+	})
+}
+
 func (w *Wallet) prepareStored(ctx context.Context, from common.Address, identity common.Hash, o txOptions, broadcast bool, build func(uint64) (*types.Transaction, error)) *Pending {
 	network, err := w.c.Nonce(ctx, from)
 	if err != nil {
@@ -323,7 +344,7 @@ func (w *Wallet) prepareStored(ctx context.Context, from common.Address, identit
 		signed   *types.Transaction
 	)
 
-	e, err := w.c.store.Update(ctx, from, func(account AccountStore) (Entry, error) {
+	e, err := w.updateWithLatestNonce(ctx, from, func(account AccountStore, latest *uint64) (Entry, error) {
 		if o.key != "" {
 			found, ok, err := account.ByKey(ctx, o.key)
 			if err != nil {
@@ -341,7 +362,7 @@ func (w *Wallet) prepareStored(ctx context.Context, from common.Address, identit
 			}
 		}
 
-		nonce, err := w.storeNonce(ctx, account, network, o)
+		nonce, err := storeNonce(ctx, account, network, latest, o)
 		if err != nil {
 			return Entry{}, err
 		}

@@ -347,3 +347,64 @@ func TestWalletAutomaticallyBumpsUnderpricedSetCode(t *testing.T) {
 		t.Fatalf("replacement receipt = %v, %v", receipt, err)
 	}
 }
+
+func TestCancelDelegatedAccountEstimatesExecutionGas(t *testing.T) {
+	store := &nonceCheckingStore{
+		MemoryJournal: evmkit.NewMemoryStore(1337),
+	}
+	middleware := func(next evmkit.Handler) evmkit.Handler {
+		return store.checkNonce(t, next)
+	}
+	chain := evmtest.New(t, evmkit.WithStore(store), evmkit.WithMiddleware(middleware))
+	c := chain.Client()
+	ctx := t.Context()
+	alice := c.WithSigner(chain.Account("alice"))
+	bob := c.WithSigner(chain.Account("bob"))
+
+	// Runtime writes 1 to storage slot zero, costing more than intrinsic gas.
+	initcode := common.FromHex("6006600c60003960066000f3600160005500")
+
+	deploy, err := bob.DeployCode(ctx, initcode)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chain.Mine(1)
+
+	deployed, err := deploy.Wait(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	delegation, err := alice.Send(ctx, evmkit.Tx{
+		To: bob.Address(),
+	}, evmkit.Delegate(deployed.ContractAddress))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chain.Mine(1)
+
+	if _, err := delegation.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	payment, err := alice.Send(ctx, evmkit.Tx{
+		To: bob.Address(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cancelled, err := payment.Cancel(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chain.Mine(1)
+
+	receipt, err := cancelled.Wait(ctx)
+	if err != nil || receipt == nil || receipt.GasUsed <= 21_000 || receipt.Status != types.ReceiptStatusSuccessful {
+		t.Fatalf("delegated cancellation = %+v, %v", receipt, err)
+	}
+}
