@@ -3,12 +3,13 @@ module github.com/bpradana/evmkit/cmd/evmkit
 go 1.26.0
 
 require (
-	github.com/bpradana/evmkit v0.6.1
-	github.com/bpradana/evmkit/journal/sql v0.6.1
+	github.com/bpradana/evmkit v0.7.0
+	github.com/bpradana/evmkit/journal/sql v0.7.0
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.10.9
 	github.com/spf13/cobra v1.10.2
+	go.yaml.in/yaml/v3 v3.0.5 // indirect
 )
 
 require (

@@ -3,7 +3,7 @@ module github.com/bpradana/evmkit/indexer/orm
 go 1.26.0
 
 require (
-	github.com/bpradana/evmkit v0.6.1
+	github.com/bpradana/evmkit v0.7.0
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0

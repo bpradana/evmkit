@@ -117,18 +117,18 @@ func TestTypedTopicsAndUnnamedEventInputs(t *testing.T) {
 		},
 	}
 
-	values, err := eventValues(event, log)
+	values, err := EventValues(event, log.Log)
 	if err != nil || len(values) != 2 || values[0] != address || values[1] != uint64(25) {
 		t.Fatalf("event values = %v, %v", values, err)
 	}
 
 	log.Topics = nil
-	if _, err := eventValues(event, log); err == nil {
+	if _, err := EventValues(event, log.Log); err == nil {
 		t.Fatal("accepted missing indexed field")
 	}
 
 	log.Data = data[:3]
-	if _, err := eventValues(event, log); err == nil {
+	if _, err := EventValues(event, log.Log); err == nil {
 		t.Fatal("accepted incomplete data")
 	}
 }

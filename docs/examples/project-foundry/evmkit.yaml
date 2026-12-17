@@ -1,0 +1,14 @@
+version: 1
+project:
+  name: registry-foundry
+default_network: local
+networks:
+  local:
+    chain_id: 31337
+    rpc: ["${LOCAL_RPC:-http://127.0.0.1:8545}"]
+contracts:
+  Registry:
+    artifact: out/Registry.sol/Registry.json
+    package: registry
+    output: bindings/registry
+    indexer: true

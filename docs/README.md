@@ -6,6 +6,7 @@ Start with [one read request](getting-started.md) or run one of the [examples](e
 | --- | --- |
 | [Getting started](getting-started.md) | Choosing a chain, reading balances at a block, amount conversion, and ENS |
 | [Configuration](configuration.md) | Constructors, precedence, environment variables, RPC routing, and runtime modes |
+| [Project toolkit](project.md) | Declarative configuration, deployment manifests, Foundry imports, and transaction explanation |
 | [Transactions](transactions.md) | Signing, fee caps, simulation, idempotency, finality, replacements, and recovery |
 | [Transaction storage](storage.md) | Memory, PostgreSQL, MySQL, SQLite, and migration |
 | [Signers](signers.md) | Local keys, keyfiles, remote signers, and message signatures |

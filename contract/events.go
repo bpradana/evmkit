@@ -151,7 +151,7 @@ func DecodeEvent[T any](event abi.Event, raw types.Log) (Event[T], error) {
 		return result, fmt.Errorf("contract: event target must be a struct")
 	}
 
-	values, err := eventValues(event, result.Raw)
+	values, err := EventValues(event, result.Raw.Log)
 	if err != nil {
 		return result, err
 	}
@@ -161,7 +161,8 @@ func DecodeEvent[T any](event abi.Event, raw types.Log) (Event[T], error) {
 	return result, err
 }
 
-func eventValues(event abi.Event, log evmkit.Log) ([]any, error) {
+// EventValues extracts ABI arguments in declaration order from a raw log.
+func EventValues(event abi.Event, log types.Log) ([]any, error) {
 	topics := log.Topics
 	if !event.Anonymous {
 		if len(topics) == 0 || topics[0] != event.ID {

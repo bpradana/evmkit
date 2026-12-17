@@ -53,10 +53,18 @@ func newGenCommand() *cobra.Command {
 	var opts genOptions
 
 	cmd := &cobra.Command{
-		Use:   "gen",
+		Use:   "gen [contract]",
 		Short: "Generate Go bindings from a contract ABI",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if opts.input == "" && opts.address == "" && opts.dir == "" {
+				return generateProject(cmd, args, opts)
+			}
+
+			if len(args) != 0 {
+				return errors.New("gen: contract alias cannot be combined with --abi, --address or --dir")
+			}
+
 			return generate(cmd.Context(), cmd.ErrOrStderr(), opts)
 		},
 	}

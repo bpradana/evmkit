@@ -93,7 +93,7 @@ Directory generation searches for JSON artifacts with ABI arrays and derives one
 For reproducible generation, place this directive in the package that owns the bindings and pin the CLI module version your project uses.
 
 ```go
-//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.6.1 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
+//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.7.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
 ```
 
 Native bindings include method NatSpec notices when the artifact provides them. Events with indexed fields also have a typed `FilteredEvents` method. Pass a slice of accepted values for each field, or nil for a wildcard.
@@ -163,3 +163,18 @@ go vet -vettool="$(command -v evmkit-vet)" \
 The optional settlement check requires an explicit policy when `Wait` uses the chain default. It analyzes local syntax and types, so a policy supplied by another function may need a project-specific convention.
 
 **Next** · [Contracts and bindings](contracts.md)
+
+## Configure and inspect a project
+
+`evmkit config validate`, `config show`, and `config schema` work offline.
+Use `evmkit gen [CONTRACT]` to generate configured bindings. A global
+`--config` overrides discovery and `EVMKIT_CONFIG`.
+
+`deployments list`, `show`, `diff`, `history`, and `export` read local
+metadata. `deployments import` writes only after collecting chain evidence.
+`deployments verify` exits 1 for a reported mismatch and can emit JSON.
+`explain HASH --json` can return a partial explanation with exit status 0
+when an ABI, receipt, or optional trace is unavailable. The result status
+and limitations indicate the missing evidence.
+
+See the [project toolkit guide](project.md) for runnable workflows.

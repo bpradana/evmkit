@@ -19,11 +19,11 @@ func TestCommandRouting(t *testing.T) {
 			"unknown command",
 		}, {
 			[]string{"gen"},
-			"requires --abi",
+			"evmkit.yaml",
 		},
 		{
 			[]string{"doctor"},
-			"accepts 1 arg(s)",
+			"evmkit.yaml",
 		}, {
 			[]string{"tx"},
 			"accepts 1 arg(s)",

@@ -148,3 +148,29 @@ The CPU profile of memory preparation had `runtime.cgocall` as its largest flat 
 The final v0.4.0 graph reported no package-level or reachable vulnerabilities
 in govulncheck with Go 1.27.5. The Go 1.26 CI and release configuration uses
 the latest available patch of that toolchain.
+
+## v0.7.0 project tooling
+
+The v0.6.1 baseline passed workspace package tests before implementation.
+An existing wallet preparation benchmark sampled 669 µs/op, 50,535 B/op,
+and 757 allocations/op on Linux amd64 with Go 1.26.12. That measures a
+different path from the new project tools and provides no direct speed
+comparison.
+
+| Local benchmark | Observed time over three runs | Allocations per operation |
+| --- | ---: | ---: |
+| Load and validate a small YAML project | 73.7–80.2 µs/op | 415 |
+| Decode and normalize one ERC-20 call | 1.37–8.25 µs/op | 20 |
+
+These measurements exclude RPC requests. Run
+`go test ./config ./explain -run '^$' -bench . -benchmem` to repeat.
+A five-second revert-data fuzz run completed 3,540 executions without a failure.
+The Go vulnerability scan reported no known vulnerabilities in the workspace.
+
+End-to-end verification built a Foundry registry, deployed it on Anvil,
+imported the broadcast manifest, and checked canonical creation and code
+evidence. The CLI decoded a successful registration, its event, and a
+duplicate registration's Solidity custom error from a call trace. The Bun
+reference application resolved the deployment alias and starting block,
+then verified one PostgreSQL projection row across initial sync and
+restart. The external ABI example generated bindings offline.

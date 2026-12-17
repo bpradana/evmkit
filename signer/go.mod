@@ -3,7 +3,7 @@ module github.com/bpradana/evmkit/signer
 go 1.26.0
 
 require (
-	github.com/bpradana/evmkit v0.6.1
+	github.com/bpradana/evmkit v0.7.0
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/tyler-smith/go-bip39 v1.1.0
 	golang.org/x/text v0.44.0

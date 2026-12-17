@@ -39,6 +39,8 @@ func newRootCommand() *cobra.Command {
 		},
 	}
 
+	root.PersistentFlags().String("config", "", "Project configuration path")
+	root.AddCommand(newConfigCommand(), newDeploymentsCommand(), newExplainCommand(), newContractsCommand())
 	root.AddCommand(newInitCommand(), newDevCommand(), newGenCommand(), newDoctorCommand(), newTxCommand(), newJournalCommand(), newIndexerCommand(), newBalanceCommand(), newCallCommand(), newABICommand(), newSelectorCommand(), newNonceCommand(), newStorageCommand(), newReceiptCommand(), newSendCommand())
 
 	return root

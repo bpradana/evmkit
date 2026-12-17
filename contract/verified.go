@@ -47,6 +47,7 @@ func FromAddress(ctx context.Context, client *evmkit.Client, address common.Addr
 type VerifiedABI struct {
 	ABI            json.RawMessage
 	Implementation common.Address
+	Provider       string
 }
 
 // FetchVerifiedABI resolves a supported proxy at a fixed block height and
@@ -77,13 +78,14 @@ func FetchVerifiedABI(ctx context.Context, client *evmkit.Client, address common
 		return VerifiedABI{}, err
 	}
 
-	source, err := lookupVerifiedABI(ctx, config, client.ChainID(), implementation)
+	source, provider, err := lookupVerifiedABI(ctx, config, client.ChainID(), implementation)
 	if err != nil {
 		return VerifiedABI{}, err
 	}
 
 	return VerifiedABI{
 		ABI:            source,
+		Provider:       provider,
 		Implementation: implementation,
 	}, nil
 }
@@ -184,7 +186,7 @@ func proxySlot(name string) common.Hash {
 	return common.BigToHash(slot.Sub(slot, big.NewInt(1)))
 }
 
-func lookupVerifiedABI(ctx context.Context, config VerifiedABIOptions, chainID uint64, address common.Address) (json.RawMessage, error) {
+func lookupVerifiedABI(ctx context.Context, config VerifiedABIOptions, chainID uint64, address common.Address) (json.RawMessage, string, error) {
 	sourcify := fmt.Sprintf("https://sourcify.dev/server/v2/contract/%d/%s?fields=abi", chainID, address)
 
 	var source struct {
@@ -197,12 +199,12 @@ func lookupVerifiedABI(ctx context.Context, config VerifiedABIOptions, chainID u
 	}
 
 	if err == nil {
-		return source.ABI, nil
+		return source.ABI, "sourcify", nil
 	}
 
 	sourcifyErr := fmt.Errorf("contract: Sourcify ABI for %s on chain %d: %w", address, chainID, err)
 	if config.EtherscanKey == "" || ctx.Err() != nil {
-		return nil, sourcifyErr
+		return nil, "", sourcifyErr
 	}
 
 	query := url.Values{
@@ -219,19 +221,19 @@ func lookupVerifiedABI(ctx context.Context, config VerifiedABIOptions, chainID u
 	}
 
 	if err := fetchExplorer(ctx, config.HTTPClient, "https://api.etherscan.io/v2/api?"+query.Encode(), &fallback); err != nil {
-		return nil, errors.Join(sourcifyErr, fmt.Errorf("contract: Etherscan ABI: %w", err))
+		return nil, "", errors.Join(sourcifyErr, fmt.Errorf("contract: Etherscan ABI: %w", err))
 	}
 
 	if fallback.Status != "1" {
-		return nil, errors.Join(sourcifyErr, errors.New("contract: Etherscan ABI lookup failed; check contract verification and API access"))
+		return nil, "", errors.Join(sourcifyErr, errors.New("contract: Etherscan ABI lookup failed; check contract verification and API access"))
 	}
 
 	data := json.RawMessage(fallback.Result)
 	if err := validateVerifiedABI(data); err != nil {
-		return nil, errors.Join(sourcifyErr, fmt.Errorf("contract: Etherscan ABI: %w", err))
+		return nil, "", errors.Join(sourcifyErr, fmt.Errorf("contract: Etherscan ABI: %w", err))
 	}
 
-	return data, nil
+	return data, "etherscan", nil
 }
 
 func validateVerifiedABI(data json.RawMessage) error {
@@ -278,4 +280,10 @@ func fetchExplorer(ctx context.Context, client *http.Client, endpoint string, ta
 	}
 
 	return json.Unmarshal(data, target)
+}
+
+// ProxyImplementation checks standard minimal, EIP-1967 implementation and beacon proxies.
+// It returns the zero address when no supported proxy pattern is observed.
+func ProxyImplementation(ctx context.Context, client *evmkit.Client, address common.Address, code []byte, block evmkit.BlockRef) (common.Address, error) {
+	return proxyImplementation(ctx, client, address, code, block)
 }

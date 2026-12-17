@@ -3,7 +3,7 @@ module github.com/bpradana/evmkit/cmd/evmkit-vet
 go 1.26.0
 
 require (
-	github.com/bpradana/evmkit v0.6.1
+	github.com/bpradana/evmkit v0.7.0
 	golang.org/x/tools v0.52.0
 )
 

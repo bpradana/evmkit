@@ -19,17 +19,33 @@ import (
 )
 
 func newDoctorCommand() *cobra.Command {
-	var timeout time.Duration
+	var (
+		timeout   time.Duration
+		network   string
+		endpoints []string
+		database  bool
+	)
 
 	cmd := &cobra.Command{
-		Use:   "doctor RPC_URL",
+		Use:   "doctor [RPC_URL]",
 		Short: "Diagnose an EVM RPC endpoint",
-		Args:  cobra.ExactArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return doctorProject(cmd, network, endpoints, timeout, database)
+			}
+
+			if network != "" || len(endpoints) != 0 || database {
+				return errors.New("doctor: positional RPC cannot be combined with project flags")
+			}
+
 			return doctor(cmd.Context(), cmd.OutOrStdout(), args[0], timeout)
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Second, "Timeout for the diagnostic session")
+	cmd.Flags().StringVar(&network, "network", "", "Project network")
+	cmd.Flags().StringSliceVar(&endpoints, "rpc", nil, "Override project RPC endpoints")
+	cmd.Flags().BoolVar(&database, "database", false, "Check configured database connectivity")
 
 	return cmd
 }

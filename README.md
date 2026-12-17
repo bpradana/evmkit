@@ -60,6 +60,12 @@ func main() {
 }
 ```
 
+## Configure a project
+
+Use `evmkit.yaml` to generate bindings offline, resolve contract addresses by
+network and alias, and explain transactions from calldata and receipt evidence.
+The CLI and project files are optional. [Project toolkit quickstart](docs/project.md)
+
 ## Send a payment locally
 
 Save this test in your Go module and run `go test`. The simulated chain supplies funded test accounts and mines blocks on demand.

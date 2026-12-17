@@ -1,0 +1,13 @@
+version: 1
+project:
+  name: token-monitor
+default_network: ethereum
+networks:
+  ethereum:
+    chain_id: 1
+    rpc: ["${ETHEREUM_RPC_URL}"]
+contracts:
+  erc20:
+    abi: abi/ERC20.json
+    package: erc20
+    output: bindings/erc20

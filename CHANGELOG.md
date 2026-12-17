@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.0
+
+- Load optional project YAML with fail-fast validation, lazy environment expansion, editor schema, and offline binding generation.
+- Track versioned deployment manifests, resolve contract aliases, import Foundry broadcasts, and verify canonical creation, code and proxy evidence.
+- Explain transactions and simulations from ABI and RPC evidence. The CLI supports structured JSON, optional call traces, and existing journal keys.
+
+[Project toolkit guide](https://github.com/bpradana/evmkit/blob/v0.7.0/docs/project.md)
+
 ## v0.6.1
 
 - Verify finalized backfill ranges through their parent hashes and one canonical tail check per range. Application writes and checkpoints continue to commit in one transaction per block.

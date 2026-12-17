@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "evmkit project v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "default_network": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+    },
+    "networks": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "chain_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "rpc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "transactions": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "max_fee_wei": {
+                "type": "string",
+                "pattern": "^[0-9]{1,78}$"
+              },
+              "confirmations": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "simulation": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "required": [
+          "chain_id"
+        ]
+      }
+    },
+    "contracts": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "abi": {
+            "type": "string"
+          },
+          "artifact": {
+            "type": "string"
+          },
+          "package": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "indexer": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "package",
+          "output"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "abi"
+            ]
+          },
+          {
+            "required": [
+              "artifact"
+            ]
+          }
+        ]
+      }
+    },
+    "deployments": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "type": "string"
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {
+          "enum": [
+            "postgres",
+            "mysql"
+          ]
+        },
+        "dsn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "driver",
+        "dsn"
+      ]
+    },
+    "indexers": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+          },
+          "finality": {
+            "enum": [
+              "finalized",
+              "safe",
+              "confirmations",
+              "optimistic"
+            ]
+          },
+          "confirmations": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "rollback_retention": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "poll_interval": {
+            "type": "string"
+          },
+          "backfill": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "workers": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32
+              },
+              "block_range": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              }
+            }
+          },
+          "retry_attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "deployment": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+                },
+                "contract": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+                },
+                "address": {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                "start_block": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "deployment"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "address"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "contract"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "required": [
+                    "address",
+                    "contract",
+                    "start_block"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "sources"
+        ]
+      }
+    },
+    "transactions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_fee_wei": {
+          "type": "string",
+          "pattern": "^[0-9]{1,78}$"
+        },
+        "confirmations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "simulation": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "required": [
+    "version",
+    "project"
+  ]
+}

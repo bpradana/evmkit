@@ -14,6 +14,7 @@ import (
 
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/contract"
+	"github.com/bpradana/evmkit/deployment"
 	registry "github.com/bpradana/evmkit/docs/examples/indexregistry"
 	transfers "github.com/bpradana/evmkit/docs/examples/indextransfers"
 	"github.com/bpradana/evmkit/indexer"
@@ -29,12 +30,17 @@ import (
 )
 
 type config struct {
-	mode      string
-	name      string
-	address   string
-	second    string
-	recipient string
-	start     uint64
+	mode              string
+	name              string
+	address           string
+	second            string
+	recipient         string
+	start             uint64
+	manifest          string
+	alias             string
+	explicitStart     bool
+	once              bool
+	projectionVersion string
 }
 
 func main() {
@@ -46,7 +52,15 @@ func main() {
 	flag.StringVar(&cfg.second, "second", "", "Optional second ERC-20 address")
 	flag.StringVar(&cfg.recipient, "recipient", "", "ERC-20 recipient filter")
 	flag.Uint64Var(&cfg.start, "from", 0, "Inclusive starting block")
+	flag.StringVar(&cfg.manifest, "manifest", "", "Optional deployment manifest path")
+	flag.StringVar(&cfg.alias, "deployment", "", "Deployment alias in the manifest")
+	flag.BoolVar(&cfg.once, "once", false, "Synchronize once and exit")
 	flag.Parse()
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "from" {
+			cfg.explicitStart = true
+		}
+	})
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -58,9 +72,20 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config) error {
-	address, err := evmkit.ParseAddress(cfg.address)
-	if err != nil {
-		return err
+	if (cfg.manifest == "") != (cfg.alias == "") || cfg.manifest != "" && cfg.address != "" {
+		return errors.New("provide an address, or a manifest and deployment alias")
+	}
+
+	var (
+		address common.Address
+		err     error
+	)
+
+	if cfg.manifest == "" {
+		address, err = evmkit.ParseAddress(cfg.address)
+		if err != nil {
+			return err
+		}
 	}
 
 	dsn, rpc := os.Getenv("EVM_INDEXER_DSN"), os.Getenv("EVM_RPC")
@@ -75,6 +100,28 @@ func run(ctx context.Context, cfg config) error {
 	defer func() {
 		_ = client.Close()
 	}()
+
+	if cfg.manifest != "" {
+		m, err := deployment.Load(cfg.manifest)
+		if err != nil {
+			return err
+		}
+
+		var override *uint64
+		if cfg.explicitStart {
+			override = &cfg.start
+		}
+
+		record, start, err := m.IndexerSource(ctx, client, cfg.alias, override, deployment.VerifyOptions{})
+		if err != nil {
+			return err
+		}
+
+		address, cfg.start = record.Address, start
+		if record.ABIHash != nil {
+			cfg.projectionVersion = record.ABIHash.Hex()
+		}
+	}
 
 	if cfg.mode == "pgx" {
 		db, err := pgxpool.New(ctx, dsn)
@@ -134,7 +181,7 @@ func run(ctx context.Context, cfg config) error {
 			return err
 		}
 
-		return start(ctx, idx)
+		return start(ctx, idx, cfg.once)
 	case "bun":
 		db := bun.NewDB(db, pgdialect.New())
 
@@ -162,7 +209,7 @@ func run(ctx context.Context, cfg config) error {
 		return err
 	}
 
-	return start(ctx, idx)
+	return start(ctx, idx, cfg.once)
 }
 
 type registration struct {
@@ -172,7 +219,8 @@ type registration struct {
 
 func runNative[T any](ctx context.Context, client *evmkit.Client, adapter indexer.Adapter[T], cfg config, address common.Address, insert func(context.Context, T, registration) error) error {
 	idx, err := indexer.NewWithAdapter(client, adapter, indexer.Config{
-		Name: cfg.name,
+		Name:              cfg.name,
+		ProjectionVersion: cfg.projectionVersion,
 	})
 	if err != nil {
 		return err
@@ -187,12 +235,16 @@ func runNative[T any](ctx context.Context, client *evmkit.Client, adapter indexe
 		return err
 	}
 
-	return start(ctx, idx)
+	return start(ctx, idx, cfg.once)
 }
 
-func start[T any](ctx context.Context, idx *indexer.Indexer[T]) error {
+func start[T any](ctx context.Context, idx *indexer.Indexer[T], once bool) error {
 	if err := idx.Migrate(ctx); err != nil {
 		return err
+	}
+
+	if once {
+		return idx.Sync(ctx)
 	}
 
 	return idx.Run(ctx)
