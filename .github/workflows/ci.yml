@@ -39,8 +39,11 @@ jobs:
         run: |
           awk '/^```go$/{block++;next} block == 2 && /^```$/{exit} block == 2{print}' README.md > "${RUNNER_TEMP}/payment_test.go"
           go test "${RUNNER_TEMP}/payment_test.go"
-      - name: Compile Go snippets in the guides
+      - name: Compile Go snippets in guides and module READMEs
         run: python3 .github/scripts/check-go-snippets.py
+      - name: Check the generated CLI reference
+        if: matrix.go == '1.26.x'
+        run: make docs-reference-check
       - run: make test
 
   lint:
@@ -135,7 +138,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: lycheeverse/lychee-action@v2
         with:
-          args: --no-progress --accept 200..=299,429 README.md 'docs/**/*.md'
+          args: --no-progress --accept 200..=299,429 README.md '**/README.md' 'docs/**/*.md'
           fail: true
 
   foundry:

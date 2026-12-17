@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile each Go fence in docs with its declared example inputs."""
+"""Compile Go examples in the guides and module READMEs."""
 
 from pathlib import Path
 import re
@@ -73,15 +73,21 @@ def generate(path, out):
 
 
 def main():
+    module_readmes = {
+        manifest.with_name("README.md")
+        for pattern in ("*/go.mod", "*/*/go.mod")
+        for manifest in ROOT.glob(pattern)
+        if manifest.with_name("README.md").is_file()
+    }
     with tempfile.TemporaryDirectory(prefix="_check-doc-snippets-", dir=ROOT) as tmp:
         out = Path(tmp)
         folders = [
             "./" + str(folder.relative_to(ROOT))
-            for path in sorted((ROOT / "docs").rglob("*.md"))
+            for path in sorted(set((ROOT / "docs").rglob("*.md")) | module_readmes)
             for folder in generate(path, out)
         ]
         if not folders:
-            raise SystemExit("no Go code blocks in docs/")
+            raise SystemExit("no Go code blocks in the guides or module READMEs")
         result = subprocess.run(["go", "test", *folders], cwd=ROOT, capture_output=True, text=True)
         if result.returncode:
             raise SystemExit(result.stderr + result.stdout)

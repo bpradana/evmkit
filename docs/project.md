@@ -6,11 +6,14 @@ registry, and explainer independently.
 
 ## Quick start
 
-Build the CLI from this checkout with Go 1.26 or later.
+Install the [published CLI](cli.md#install), then clone the matching source
+tag for the example. Offline validation and generation can run with the RPC
+environment variable unset.
 
 ```sh
-go install ./cmd/evmkit
-cd docs/examples/project-external
+evmkit_version=$(go version -m "$(command -v evmkit)" | awk '$1 == "mod" { print $3; exit }')
+git clone --branch "$evmkit_version" --depth 1 https://github.com/bpradana/evmkit.git evmkit-examples
+cd evmkit-examples/docs/examples/project-external
 evmkit config validate
 evmkit gen erc20
 evmkit gen --check
@@ -120,6 +123,9 @@ including metadata, linked libraries, and immutable values.
 
 Replacing an alias requires `--replace` and preserves the previous record.
 The CLI reports the old and proposed definitions and addresses on conflict.
+Go callers can check `deployment.ErrConflict` after a conflicting manifest
+update and `deployment.ErrUnknownStart` when source resolution needs an
+explicit start block.
 The writer uses a sibling lock and a same-directory replacement. Use a
 filesystem with atomic rename and exclusive-create semantics. After an
 interrupted process, remove a stale `.lock` only after confirming the writer
@@ -159,7 +165,10 @@ with an existing store to compare replacement attempts. The CLI accepts
 `explain --idempotency-key KEY --sender ADDRESS --store URL --json`;
 project storage can supply the URL. Optional
 `--remote-abi` requests current verified interfaces and marks mined uses
-as candidates when historical identity is uncertain.
+as candidates when historical identity is uncertain. With `--token-metadata`
+the explainer also makes RPC calls for current ERC-20 symbols and decimals.
+Treat those display values as current observations. The receipt evidence
+still carries the exact raw amounts.
 
 Token movements are descriptions of standard log shapes. Raw ERC-20
 quantities, ERC-721 token IDs, and ERC-1155 quantities remain exact.

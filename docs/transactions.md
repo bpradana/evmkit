@@ -14,7 +14,23 @@ A native send requires a recipient and an amount in smallest units. Use `units.P
 
 The client’s gas policy sets a fee when the transaction omits it. Configure a ceiling with `WithMaxFee` in wei per gas unit. Replacement fees also respect the client’s ceiling. Simulation can help catch reverts before broadcast. A successful simulation can still be followed by a revert if state changes before inclusion.
 
-`evmkit.Key(paymentID)` associates a payment with a journal identity. The journal compares the recipient, amount, calldata, and access list. Changing these values under the same key returns `ErrKeyReused`. Store the key durably and reuse it across attempts for that same business action. Configure a [durable store](storage.md) for retries across process restarts.
+`evmkit.Key(paymentID)` associates a payment with a journal identity. The journal checks the submitted intent, including recipient, amount, calldata, access list, blob references, and authorizations where applicable. Changing the intent under the same key returns `ErrKeyReused`. Store the key durably and reuse it across attempts for that same business action. Configure a [durable store](storage.md) for retries across process restarts.
+
+### Choose a fee strategy
+
+Pass `WithGasStrategy` to set a client policy or `GasStrategyFor` to select
+a policy for an individual transaction. Each strategy returns execution fee
+fields through `evmkit.GasStrategy`.
+
+| Strategy | Behavior |
+| --- | --- |
+| `gas.Auto()` | Uses the default EIP-1559 or legacy calculation. |
+| `gas.Fixed(price)` | Sets a constant legacy gas price in wei. |
+| `gas.Capped(maxFee, inner...)` | Rejects fees above the cap with `ErrMaxFeeExceeded`. It wraps automatic fees when an inner strategy is omitted. |
+| `gas.Percentile(p)` | Uses fee history rewards at percentile `p` on EIP-1559 chains. Valid percentiles range from 0 to 100. |
+
+Use `WithMaxFee` for a client-wide ceiling that also applies to replacement
+attempts. [Fee strategy API](https://pkg.go.dev/github.com/bpradana/evmkit/gas)
 
 ## Use multiple signers or workers
 

@@ -15,6 +15,13 @@ Run the same payment flow against a simulated chain and a supported testnet. Exe
 
 Test with enough load to reach your provider quotas. Assign the RPC timeout, retry budget, and receipt timeout separately. A five-second request timeout can coexist with a payment that takes several minutes to settle. On L2 networks include the L1 data fee in treasury and fee-cap calculations.
 
+## Before starting an indexer
+
+- Verify that the provider serves the required finality tag and complete logs for the historical range. Pin the source addresses, start blocks, filters, projection version, and policy for the deployment.
+- Run application migrations and `Indexer.Migrate` on the writable database. Make handler writes through the transaction provided by the indexer. Queue external effects through an outbox.
+- Test restart from the persisted checkpoint, handler rollback, and a second replica taking over after lease expiration. In optimistic mode, exercise inverse handlers and a reorg deeper than the retention window.
+- Alert on checkpoint lag, persistent failures, and stalled progress. Record the projection name and checkpoint number and hash for incident reconciliation. [Indexer guide](indexer.md#operations-and-performance)
+
 ## Observe and recover
 
 | Signal | What to correlate | Operator action |

@@ -4,20 +4,20 @@
 [![CI](https://github.com/bpradana/evmkit/actions/workflows/ci.yml/badge.svg)](https://github.com/bpradana/evmkit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**An EVM client and wallet for Go.** Read chain state, call contracts, and follow events using go-ethereum types. For writes, evmkit simulates the call, estimates gas and fees, allocates a nonce, and journals the signed transaction before broadcast.
+EVMKit is a Go SDK and CLI for EVM applications. Use go-ethereum types to read chain state, call contracts, and decode events. For managed writes, the wallet simulates and estimates by default, allocates a nonce, and saves the signed transaction before broadcast. The embedded indexer commits event projections and checkpoints in the same database transaction.
 
-[Quick start](#quick-start) · [Runnable examples](docs/examples/README.md) · [Documentation](docs/README.md) · [API reference](https://pkg.go.dev/github.com/bpradana/evmkit)
+[Documentation](docs/README.md) · [Why evmkit?](docs/why-evmkit.md) · [Go API reference](https://pkg.go.dev/github.com/bpradana/evmkit) · [CLI reference](docs/cli-reference.md) · [Releases](https://github.com/bpradana/evmkit/releases)
 
 ## Quick start
 
-Requires Go 1.26 or newer. Run these commands from your Go project. If you are starting in an empty project directory, initialize it with `go mod init example.com/myapp` first.
+Use Go 1.26 or newer. Run the following commands from your Go module. In an empty project, run `go mod init example.com/myapp` first.
 
 ```sh
 go get github.com/bpradana/evmkit@latest
 export EVM_RPC=https://ethereum-rpc.publicnode.com
 ```
 
-Save this program as `main.go`, then run `go run .` to read a native balance on Ethereum mainnet. The chain preset checks the endpoint’s chain ID, and read-only mode restricts RPC calls to reads.
+Save the program as `main.go` and run `go run .`. It reads an Ethereum mainnet balance. The client checks the endpoint’s chain ID and uses read-only mode.
 
 ```go
 package main
@@ -60,15 +60,9 @@ func main() {
 }
 ```
 
-## Configure a project
-
-Use `evmkit.yaml` to generate bindings offline, resolve contract addresses by
-network and alias, and explain transactions from calldata and receipt evidence.
-The CLI and project files are optional. [Project toolkit quickstart](docs/project.md)
-
 ## Send a payment locally
 
-Save this test in your Go module and run `go test`. The simulated chain supplies funded test accounts and mines blocks on demand.
+Save this as `payment_test.go` in a separate directory inside your Go module and run `go test -mod=mod` there. The simulated chain supplies funded accounts and mines on demand.
 
 ```go
 package payments
@@ -104,71 +98,40 @@ func TestSendPayment(t *testing.T) {
 }
 ```
 
-The [payments example](docs/examples/payments/payment_test.go) also tests recovery after a provider accepts the payment but loses the response. [Compare the same write in ethclient, abigen, and evmkit](docs/why-evmkit.md).
-
-## Embed a contract event indexer
-
-Generate typed subscriptions with `evmkit gen --indexer`, register your
-deployments, and call `Run` or `Sync`. Handlers receive your native database
-transaction, so application writes and block checkpoints commit together.
-The indexer supports PostgreSQL and MySQL, with optional Bun, GORM and pgx
-adapters. [Indexer quickstart and examples](docs/indexer.md#quickstart) ·
-[Mainnet comparison with Ponder](docs/why-evmkit.md#ethereum-mainnet-indexer-benchmark)
-
-## Use a durable store
-
-For a production sender, run the SQL adapter migration and pass the resulting
-PostgreSQL or MySQL store to `evmkit.WithStore`. The application can keep the same
-wallet code as in the local example. Persist a stable business key and pass it
-as `evmkit.Key(id)` so a restart or lost RPC response can recover the same
-transaction. [Storage setup](docs/storage.md) · [Transaction recovery](docs/recovery.md)
-
-## Examples
-
-- [Recover a payment after a lost RPC response](docs/examples/payments/payment_test.go)
-- [Deploy a contract and read its receipt](docs/examples/deployment/deployment_test.go)
-- [Browse all runnable examples](docs/examples/README.md)
+The [payment recovery example](docs/examples/payments/README.md) injects a lost RPC reply after the node accepts a send and verifies that retrying credits the recipient once. In production, persist the same application operation ID across retries, pass it as `evmkit.Key(id)`, and use a [durable transaction store](docs/storage.md).
 
 ## Install the CLI
 
 ```sh
 go install github.com/bpradana/evmkit/cmd/evmkit@latest
+evmkit help
 ```
 
-With your Go binary directory on `PATH`, run the generator from your contract project. The input and output paths are relative to that directory.
+With your Go binary directory on `PATH`, run the generator from your contract project.
 
 ```sh
 evmkit gen --abi ./out/Vault.sol/Vault.json --pkg vault --out ./bindings/vault
 ```
 
-The generated package binds a contract address with `vault.New(client, address)`. Reads take a context. Writes also take the wallet and optional transaction settings such as an idempotency key. [Typed contracts and errors](docs/contracts.md) · [CLI generation](docs/cli.md)
-
-## Try a payment without an RPC or private key
-
-From a Go module with evmkit added, run the published payment recovery test. It drops the RPC response after the node accepts the transaction, retries with the same payment ID, and checks that the recipient was credited once. Use a [scratch Go module](docs/examples/README.md#prepare-a-module-for-test-examples) if you want to keep example test dependencies out of your application.
-
-```sh
-go test -mod=mod github.com/bpradana/evmkit/docs/examples/payments -run '^TestRecoverPayment$' -v
-```
-
-For a real payment, use a funded testnet signer first. Persist the payment ID and configure a durable store before relying on retries across restarts. [Send and recover transactions](docs/transactions.md) · [Storage setup](docs/storage.md)
+The CLI also diagnoses RPC endpoints, verifies deployment records, and explains transactions. Release archives include both `evmkit` and `evmkit-vet`. [CLI guide](docs/cli.md) · [Release downloads](https://github.com/bpradana/evmkit/releases)
 
 ## Build with evmkit
 
-| I want to… | Start here |
+| Task | Guide |
 | --- | --- |
 | Read balances, blocks, receipts, or ENS names | [Getting started](docs/getting-started.md) |
-| Route RPC calls across multiple providers | [Configuration and routing](docs/configuration.md) |
-| Read and transfer tokens, wrap native currency, or use tokenized vaults | [Contracts and tokens](docs/contracts.md) |
-| Decode a custom contract or generate bindings | [Contracts and tokens](docs/contracts.md) · [CLI](docs/cli.md) |
-| Backfill logs and resume an event consumer | [Event streams and checkpoints](docs/events.md) |
-| Handle uncertain broadcasts and cancellation | [Transactions and recovery](docs/transactions.md) |
-| Configure a signer or durable production workflow | [Signers](docs/signers.md) · [Operations](docs/operations.md) |
-| Test without Docker or an external RPC | [Testing with evmtest](docs/testing.md) |
-| Reuse existing ethclient or abigen code | [Migration guide](docs/migration.md) |
+| Configure provider routing and deadlines | [Client configuration](docs/configuration.md) |
+| Generate bindings or work with tokens | [Contracts and tokens](docs/contracts.md) |
+| Resolve contract aliases or explain a transaction | [Project toolkit](docs/project.md) |
+| Backfill logs or maintain a SQL projection | [Event streams](docs/events.md) · [Embedded indexer](docs/indexer.md#quickstart) |
+| Send, settle, and recover payments | [Transactions](docs/transactions.md) · [Recovery](docs/recovery.md) |
+| Prepare a production deployment | [Production checklist](docs/production.md) · [Operations](docs/operations.md) |
+| Run examples or upgrade an existing integration | [Runnable examples](docs/examples/README.md) · [Migration](docs/migration.md) |
+
+[Browse the optional modules](docs/README.md#optional-modules).
 
 ## Project status
 
-evmkit is a pre-1.0 project. Download CLI binaries and verification files from [GitHub releases](https://github.com/bpradana/evmkit/releases). The [implementation status](docs/status.md) tracks current limitations and remaining milestones.
+See the [latest release](https://github.com/bpradana/evmkit/releases/latest) and the [support and verification record](docs/status.md) for the tested deployment scope and v1 compatibility policy.
 
-Contributions are welcome. [Contribution guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [MIT license](LICENSE)
+[Contribution guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [MIT license](LICENSE)

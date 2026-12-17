@@ -43,18 +43,25 @@ A fee bump preserves the authorization list and transaction type. Cancellation s
 
 ## Submit an ERC-4337 operation
 
-The bundler submits user operations to a versioned EntryPoint contract. Resolve the EntryPoint supported by your provider, obtain the account’s nonce, and populate the account, call, gas, and paymaster fields. Gas estimation may require a placeholder signature compatible with the account’s validation rules. Sign again after the gas and fee fields are final.
+The bundler submits user operations to a versioned EntryPoint contract.
+Use `userop.New` with an explicit EntryPoint or `userop.NewForChain` with
+a chain preset and version. Call `bundler.SupportedEntryPoints` to check what
+the bundler advertises before estimating or submitting. [User-operation API](https://pkg.go.dev/github.com/bpradana/evmkit/userop)
+
+Obtain the account’s nonce and populate the account, call, gas, and paymaster
+fields. Gas estimation may require a placeholder signature compatible with the
+account’s validation rules. Sign again after the gas and fee fields are final.
 
 <!-- go:check (ctx context.Context, bundler *userop.Bundler, owner *evmkit.Wallet, operation userop.Operation, domain userop.HashConfig) error -->
 ```go
-gas, err := bundler.EstimateGas(ctx, operation)
+estimate, err := bundler.EstimateGas(ctx, operation)
 if err != nil {
 	return err
 }
 
-operation.CallGasLimit = gas.CallGasLimit
-operation.VerificationGasLimit = gas.VerificationGasLimit
-operation.PreVerificationGas = gas.PreVerificationGas
+operation.CallGasLimit = estimate.CallGasLimit
+operation.VerificationGasLimit = estimate.VerificationGasLimit
+operation.PreVerificationGas = estimate.PreVerificationGas
 
 signed, err := userop.SignSimpleAccount(ctx, owner, operation, domain)
 if err != nil {

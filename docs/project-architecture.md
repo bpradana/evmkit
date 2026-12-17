@@ -1,8 +1,6 @@
 # Project tooling architecture
 
-The v0.6.1 CLI already generates native and go-ethereum bindings, checks stale output, reads Foundry and Hardhat artifacts, and manages Foundry development processes. Its transaction inspector already reads receipts and optionally requests a call trace. The contract package parses ABI artifacts, discovers verified interfaces, and decodes events for bindings and indexers. The core client provides chain-verified RPC routing, canonical block reads, receipt retrieval, simulation and a transaction journal. The indexer owns its database transactions, source fingerprints and checkpoint reconciliation.
-
-The project tools use those entry points. Configuration loads local YAML and resolves secrets only for operations that need them. The registry stores network-scoped deployment records and verifies chain evidence using the core client. The explainer reads existing transactions and resolves optional ABIs through a caller-supplied function. No project package opens a connection on load.
+Project configuration loads local YAML and resolves secrets only for operations that need them. The registry stores network-scoped deployment records and verifies chain evidence using the core client. The explainer reads existing transactions and resolves optional ABIs through a caller-supplied function. No project package opens a connection on load.
 
 ```mermaid
 flowchart LR
@@ -36,5 +34,4 @@ deployment metadata.
 
 Current limits include provider-specific tracing outside Geth-compatible
 callTracer, automatically reconstructing upgrade histories, and ABI version
-selection within a single upgrade transaction. Versioned URLs and
-GitHub-release artifact sources are future configuration extensions.
+selection within a single upgrade transaction. Generation reads local ABI and artifact files.

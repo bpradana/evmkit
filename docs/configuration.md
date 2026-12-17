@@ -11,16 +11,18 @@ Use `Dial` when you already have an RPC URL, `New` to compose functional options
 | Timeout per attempt | `EVM_TIMEOUT` | `15s` |
 | Retry attempts | `EVM_MAX_RETRIES` | `3` |
 | Requests per second per endpoint | `EVM_RATE_LIMIT` | Unlimited |
+| Concurrent routed RPC attempts per client | `Config.RPCConcurrency` or `WithRPCConcurrency(n)` | 64 |
 | Confirmations | `EVM_CONFIRMATIONS` | Chain preset or 1 |
 | Automatic fee strategy | `EVM_GAS_STRATEGY` | `auto` |
 | Max fee per gas in wei | `EVM_GAS_MAX_FEE` | Unset |
 | Replacement increase and limit | `EVM_GAS_FEE_BUMP`, `EVM_GAS_MAX_BUMPS` | Automatic fee bumping disabled |
 | Preflight simulation | `EVM_SIMULATE` | Enabled |
-| Journal | `EVM_JOURNAL` | `memory`. Configure an atomic durable store with `WithStore`. |
 | Mode | `EVM_MODE` | `live` |
 | Revert call trace | `EVM_REVERT_TRACE` | Disabled |
 | Automatic RPC batching | `EVM_AUTO_BATCH` | Disabled |
 | ENS mainnet RPC | `EVM_ENS_RPC` | Current client on Ethereum mainnet |
+
+Live clients use a chain-scoped memory store by default. Pass a durable store with `WithStore` to recover across restarts. The CLI journal commands accept their store URL through `EVM_JOURNAL` or `--store`. [Transaction storage](storage.md)
 
 Use `EnvPrefix("BASE_")` to read `BASE_RPC` and the corresponding variables. URLs in `Config.String()` and `Config.GoString()` are redacted. The struct keeps the original URLs for programmatic use.
 
@@ -56,6 +58,10 @@ Environment equivalents are `failover`, `round_robin`, `fastest`, and `quorum:N`
 
 `WithTimeout` limits a single endpoint attempt. An eligible request can try multiple endpoints and retry rounds, so give the calling context an overall deadline when latency matters. The default retry policy uses exponential backoff, and rate-limit responses can add a server-specified delay. Wallet rebroadcasts reuse the exact signed bytes.
 
+`WithRPCConcurrency(n)` limits simultaneous routed attempts across the client.
+`WithRateLimit` limits request rate per endpoint. Set the concurrency limit in
+Go or through the `rpc_concurrency` field of client configuration.
+
 `WithAutoBatch` groups eligible read requests into JSON-RPC batches. It differs from the on-chain `Client.Multi(ctx)` helper, which can call Multicall3. Use a caller-owned context for each request and close a shared client only after its consumers are ready to stop.
 
 ## WebSocket and middleware
@@ -86,6 +92,20 @@ return nil
 
 Set `WithLogger` to supply a structured logger. Keep endpoint strings, middleware headers, and provider response data out of application logs. Avoid using a direct `Eth()` connection for requests that depend on evmkit’s routing or middleware. [Migration guide](migration.md)
 
+
+## Customize the RPC pipeline
+
+Use `Client.RPC().CallContext` for provider methods without an SDK helper.
+It passes requests through the client’s routing and mode checks. Use
+`WithTransport` when you need to control the exchange of encoded JSON-RPC
+messages. The client closes its transport when shut down. Use `WithCache`
+to supply an immutable-result cache.
+
+`middleware.Log` records method names, latency, and failure status.
+`middleware.RateLimit` can apply a distinct rate per endpoint when installed
+separately on each endpoint. Use a chain-scoped cache with
+`middleware.CacheImmutable`, which caches block-by-hash lookups. See the
+[RPC interface](https://pkg.go.dev/github.com/bpradana/evmkit#RPC) and [Middleware API](https://pkg.go.dev/github.com/bpradana/evmkit/middleware).
 
 ## Resolve addresses supplied by users
 

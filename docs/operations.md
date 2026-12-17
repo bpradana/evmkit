@@ -26,6 +26,8 @@ Store the business record durably alongside the journal reference. Transactions 
 | `ErrWrongChain` at startup | Configured chain ID and every endpoint’s reported chain ID |
 | Signed transaction with no receipt | Journal entry, transaction hash, sender nonce, provider mempool, and the selected confirmation policy |
 | Nonce backlog after a restart | Open prepared transactions and nonce gaps for the same chain and signer |
+| Indexer stops with `ErrFinality` | Check whether the provider serves the configured tag. Use a compatible provider or plan a new projection for a policy change. |
+| Indexer stops with `ErrCanonical` or `ErrRetention` | Compare the stored checkpoint and canonical history before resuming. Reconcile the projection or rebuild under a new name when the ancestor cannot be verified. |
 | Events appear twice after a restart | Cursor persistence and whether effects and deduplication share the same transaction |
 | ABI decoding starts failing | Network, contract address, proxy upgrades, and the deployed implementation ABI |
 
@@ -33,7 +35,7 @@ Use `Client.Config()` for effective client settings. Enable structured logging w
 
 ## Recover and reconcile
 
-For an uncertain broadcast, check the journal and wait on the existing hash. Reuse its payment key when retrying that same action. For a nonce backlog, inspect the journal before running `Wallet.Repair`. When a network transaction and a business record disagree, resolve the chain outcome before allocating another payment.
+For an uncertain store commit, query the original store before submitting again. For an uncertain broadcast, recover the saved attempt by its original key and use its hash to inspect the chain. Use the same key and inputs when retrying that action. For a nonce backlog, inspect the journal before running `Wallet.Repair`. When a network transaction and a business record disagree, resolve the chain outcome before allocating another payment.
 
 Use the [error reference](errors.md) to classify failures, [transaction recovery](recovery.md) for interrupted sends, and [event checkpoints](events.md#save-a-checkpoint) for consumers. For the tested release boundaries, see [implementation status](status.md).
 

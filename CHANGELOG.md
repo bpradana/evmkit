@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Refresh documentation for onboarding, production operations, and the v1 compatibility policy.
+- Add READMEs for the separately published modules and a generated reference for CLI commands and vet analyzers.
+
 ## v0.7.0
 
 - Load optional project YAML with fail-fast validation, lazy environment expansion, editor schema, and offline binding generation.

@@ -1,8 +1,18 @@
 # Migrate from ethclient and abigen
 
-## Transaction API and store migration
+## Upgrade from v0.7.0
 
-Use Go 1.26 or newer for the redesigned SDK and CLI.
+For the v1.0.0 release, use Go 1.26 or newer. The SDK and five optional
+modules retain their existing import paths. Upgrade the modules you use
+to the same release, use the matching CLI to regenerate native bindings
+and run `gen --check`. Run your application tests with the upgraded
+dependencies before deploying. Keep the original transaction keys,
+journal history, and indexer checkpoints with the deployment.
+
+The migration steps below apply when adopting evmkit from go-ethereum or
+upgrading an integration that still uses the older transaction APIs.
+
+## Transaction API and store migration
 
 - Capture both results from wallet, contract and token writes. For early
   validation, simulation or signing failures, the handle is nil. If a handle
@@ -52,8 +62,8 @@ return nil
 
 ## Optional modules
 
-The CLI, signer helpers and SQL adapter publish independently of the core
-module. Install compatible release tags. The SQL adapter remains at
+The CLI, vet analyzer, signer helpers, SQL adapter, and indexer ORM adapters
+publish as separate Go modules. Install matching release tags. The SQL adapter remains at
 `github.com/bpradana/evmkit/journal/sql`. Use `sqljournal.NewPostgreSQL`,
 `sqljournal.NewMySQL` or `sqljournal.New(db, sqljournal.SQLite, chainID)`.
 
@@ -95,8 +105,5 @@ The wallet supplies the owner for both `SignPermit` methods. Remove the owner ar
 
 ## Coordinated module release
 
-Build this checkout through `go.work` during development. An isolated module
-build needs local replacements for the SDK and any changed adapters it imports.
-Publish the SDK and SQL adapter versions before publishing a CLI that relies
-on their redesigned APIs. Pin the matching SDK and adapter releases in the
-CLI's module requirements and regenerate existing native bindings.
+Use the workspace for development. Check released modules from a separate Go
+module with `GOWORK=off`. [Release procedure](../CONTRIBUTING.md#publish-a-release)

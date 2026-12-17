@@ -10,9 +10,23 @@ go install github.com/bpradana/evmkit/cmd/evmkit@latest
 
 Go installs the executable in `GOBIN`, or the `bin` directory under the first entry in `GOPATH` when `GOBIN` is unset. Use `go env GOBIN GOPATH` to find the directory and add it to your shell’s `PATH` if needed. Run `evmkit help` to verify the installation.
 
-Run these commands from your own project. For reproducible builds, replace `@latest` with the module version you use in your application.
+Pin the CLI and SDK to the same release for reproducible binding generation. Both tools are also available in the release archives. [Downloads](https://github.com/bpradana/evmkit/releases) · [Verify release assets](../CONTRIBUTING.md#verify-release-assets)
 
 Use two dashes for long options, such as `--abi`. Use `evmkit help` to list commands, `evmkit <command> -h` for command help, or `evmkit completion --help` for shell completions.
+
+## Environment variables
+
+| Variable | Use |
+| --- | --- |
+| `EVM_RPC` | Default RPC endpoint for commands that read or submit against a network. Pass `--rpc` where supported to select an endpoint explicitly. |
+| `EVMKIT_CONFIG` | Explicit project configuration file when `--config` is omitted. |
+| `EVM_JOURNAL` | Default PostgreSQL or MySQL URL for `evmkit journal`. |
+| `EVM_INDEXER_STORE` | Default PostgreSQL or MySQL URL for `evmkit indexer`. |
+| `EVM_PRIVATE_KEY` | Default signer variable for `evmkit send`. Use `--key-env` to select another variable. |
+| `PRIVATE_KEY` | Default signer variable for `evmkit journal repair --execute`. Use `--key-env` to select another variable. |
+| `ETHERSCAN_API_KEY` | Enables Etherscan fallback for verified ABI lookups. |
+
+See the [CLI reference](cli-reference.md) for the complete command tree and flags.
 
 ## Diagnose an RPC
 
@@ -90,10 +104,10 @@ evmkit gen --dir ./out --out ./bindings
 
 Directory generation searches for JSON artifacts with ABI arrays and derives one package name per artifact. Use unique artifact basenames. Add `--check` to verify committed generated files.
 
-For reproducible generation, place this directive in the package that owns the bindings and pin the CLI module version your project uses.
+Place this directive in the package that owns the bindings. For reproducible generation, replace `@latest` with the release your project uses.
 
 ```go
-//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@v0.7.0 gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
+//go:generate go run github.com/bpradana/evmkit/cmd/evmkit@latest gen --abi ../../out/Vault.sol/Vault.json --pkg vault --out .
 ```
 
 Native bindings include method NatSpec notices when the artifact provides them. Events with indexed fields also have a typed `FilteredEvents` method. Pass a slice of accepted values for each field, or nil for a wildcard.
@@ -153,7 +167,7 @@ Run `forge build` when Solidity sources change. The development loop observes up
 
 ## Check transaction handling with evmkit-vet
 
-Install the analyzer with `go install github.com/bpradana/evmkit/cmd/evmkit-vet@latest`. The tool reports discarded pending values, direct unkeyed wallet sends in HTTP handlers, and explicit conversions from floats to integer amounts.
+Install the analyzer with `go install github.com/bpradana/evmkit/cmd/evmkit-vet@latest`. The [analyzer reference](cli-reference.md#evmkit-vet) lists all eight analyzers, including address and key literals, discarded pending results, unkeyed sends, unbounded waits, amount conversions, and settlement checks.
 
 ```sh
 go vet -vettool="$(command -v evmkit-vet)" \
@@ -161,8 +175,6 @@ go vet -vettool="$(command -v evmkit-vet)" \
 ```
 
 The optional settlement check requires an explicit policy when `Wait` uses the chain default. It analyzes local syntax and types, so a policy supplied by another function may need a project-specific convention.
-
-**Next** · [Contracts and bindings](contracts.md)
 
 ## Configure and inspect a project
 
@@ -178,3 +190,5 @@ when an ABI, receipt, or optional trace is unavailable. The result status
 and limitations indicate the missing evidence.
 
 See the [project toolkit guide](project.md) for runnable workflows.
+
+**Next** · [Contracts and bindings](contracts.md)

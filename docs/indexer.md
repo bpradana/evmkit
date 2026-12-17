@@ -1,51 +1,14 @@
-# Embedded indexer design
+# Embedded event indexer
 
-The baseline is the v0.5.0 checkout plus the pending wallet changes. Regular
-tests and vet passed across all five workspace modules before indexer changes.
-Existing benchmarks cover wallet and journal workflows. The repository has no
-durable indexer benchmark to compare against.
-
-The root client already supplies routed RPC, log filters, canonical headers,
-finality tags and a live event iterator. The contract package already decodes
-typed events. The indexer uses the log and header calls directly because it
-needs to verify and commit entire blocks, including blocks without events.
-The live iterator's log cursor and the provisional example's in-memory
-projection cannot represent completed durable block coverage.
-
-The indexer depends on the SDK and contract decoder. Generated native
-bindings can opt in to depending on the indexer. The SDK core and contract
-decoder have no dependency on the indexer, database drivers or an ORM.
-Transaction adapters expose native transactions through a generic type.
-They run the metadata commands and user handler in the same PostgreSQL or MySQL transaction.
-
-A named checkpoint row pins chain ID, genesis hash, registered sources and
-projection version. The lease and checkpoint share that row. Each block
-commit locks it and verifies the lease and previous checkpoint before
-calling any handlers. RPC fetching occurs outside that transaction. Failed
-handlers roll back application and checkpoint writes together. If commit
-acknowledgment is lost, the next attempt reconciles the authoritative row.
-
-Finalized, safe and confirmation-based modes use the configured eligible
-head. Optimistic mode uses the latest head and durable inverse handlers. The provider must supply a consistent canonical
-view and complete logs for the requested block hashes. A committed noncanonical checkpoint halts reconciliation in modes without
-rollback. A finality tag failure
-requires configuring a supported policy.
-
-```mermaid
-flowchart LR
-    H[Poll or new-head notification] --> F[Eligible head and canonical logs]
-    F --> O[Bounded ordered block buffer]
-    O --> T[SQL transaction]
-    T --> L[Validate lease and prior checkpoint]
-    L --> D[Dispatch typed handlers]
-    D --> C[Commit projection and checkpoint]
-```
+The embedded indexer maintains SQL projections from EVM logs. A handler uses
+the application's database transaction, so its writes commit with the block
+checkpoint. Use the [event stream](events.md) for applications that manage
+their own cursors and effects.
 
 ## Quickstart
 
-Use the evmkit version containing the `indexer` package. The indexer API is
-additive. Existing bindings continue to work with the SDK. Generate native
-bindings with the same CLI version:
+Use matching SDK and CLI releases. Generate native bindings with typed
+indexer subscriptions. [Install the CLI](cli.md#install)
 
 ```sh
 evmkit gen --indexer --abi Registry.json --pkg registry --out ./registry
@@ -99,9 +62,10 @@ wire shapes.
 | `orm.PGX(pool)` | `pgx.Tx` | Yes | PostgreSQL protocol only |
 
 Bun, GORM, and pgx live in the optional `github.com/bpradana/evmkit/indexer/orm`
-module. This module needs the evmkit source revision containing `indexer`.
-Use the workspace when building this checkout. The default SQL adapter has no
-driver dependency. For MySQL set `Config.Dialect: indexer.MySQL`, enable
+module. Install it with `go get github.com/bpradana/evmkit/indexer/orm@latest`
+from your application module. Use the workspace when building this checkout.
+The default SQL adapter takes an application-provided database pool. For
+MySQL, set `Config.Dialect` to `indexer.MySQL`, enable
 `parseTime=true` in the database/sql driver, and use InnoDB for metadata and
 application tables. Use the primary for all transactional operations and
 enable durable commit settings. See [storage configuration](storage.md).
@@ -177,6 +141,35 @@ including rebases and changes without matching transfer events.
 
 ## Processing and recovery guarantees
 
+The indexer depends on the SDK and contract decoder. Generated native
+bindings can opt in to depending on the indexer. The SDK core and contract
+decoder have no dependency on the indexer, database drivers or an ORM.
+Transaction adapters expose native transactions through a generic type.
+They run the metadata commands and user handler in the same PostgreSQL or MySQL transaction.
+
+A named checkpoint row pins chain ID, genesis hash, registered sources and
+projection version. The lease and checkpoint share that row. Each block
+commit locks it and verifies the lease and previous checkpoint before
+calling any handlers. RPC fetching occurs outside that transaction. Failed
+handlers roll back application and checkpoint writes together. If commit
+acknowledgment is lost, the next attempt reconciles the authoritative row.
+
+Finalized, safe and confirmation-based modes use the configured eligible
+head. Optimistic mode uses the latest head and durable inverse handlers. The provider must supply a consistent canonical
+view and complete logs for the requested block hashes. A committed noncanonical checkpoint halts reconciliation in modes without
+rollback. A finality tag failure
+requires configuring a supported policy.
+
+```mermaid
+flowchart LR
+    H[Poll or new-head notification] --> F[Eligible head and canonical logs]
+    F --> O[Bounded ordered block buffer]
+    O --> T[SQL transaction]
+    T --> L[Validate lease and prior checkpoint]
+    L --> D[Dispatch typed handlers]
+    D --> C[Commit projection and checkpoint]
+```
+
 The checkpoint covers complete blocks, including empty ones. Each block
 uses a single application and metadata transaction. Events are ordered by
 transaction index and log index. Matching handlers run in registration
@@ -211,7 +204,9 @@ failures default to halting and can opt into bounded retry with
 ## Finality, reorgs, and replay
 
 Finalized is the default. Safe uses the safe tag. Confirmation depth counts
-descendant blocks. A missing tag is a configuration error. Finalized, safe,
+descendant blocks. For example, depth two requires two blocks after the
+indexed block. Wallet waits count the containing block as their first
+confirmation. A missing tag is a configuration error. Finalized, safe,
 and confirmation policies halt when a committed checkpoint becomes
 noncanonical. Optimistic mode requires inverse handlers for every applied
 event. It retains a bounded block history, discovers a common ancestor before
@@ -250,8 +245,12 @@ reporting an error. Numeric ranges require complete, consistent provider
 history and reliable finality tags. A single block above provider capacity
 halts with its block context.
 
-Start with four fetch workers. Application handlers run sequentially and
-should keep transactions short. `Config.Observe` reports bounded operation
+The default indexer polls every two seconds, uses a 30-second lease, starts
+four fetch workers, and retries transient failures up to its configured retry
+budget of three. `Config.Workers` accepts up to 32 and `Config.RetryAttempts`
+up to 10. `BlockRange` is disabled by default and accepts up to 512 blocks
+for finalized or safe backfills with static sources. Application handlers run
+sequentially and should keep transactions short. `Config.Observe` reports bounded operation
 names, duration, count and failure status for application metrics. The
 callback runs inline and may be concurrent. The failures command reads the
 latest recorded failure category and event location. Existing evmkit RPC middleware
@@ -260,9 +259,26 @@ as metric labels.
 
 Use `evmkit indexer status|doctor|verify|checkpoints|sources|failures` with
 `--name`, `--rpc`, and `--store`. The store accepts a PostgreSQL or MySQL URL.
+`EVM_RPC` and `EVM_INDEXER_STORE` supply the endpoint and store defaults.
+[Indexer CLI reference](cli-reference.md#evmkit-indexer)
 Supply `--finality safe` or `--finality confirmations --confirmations N` for
 the head policy used to display lag on chains with different support. These
 commands inspect live RPC and durable metadata without running handlers.
+
+## Diagnose indexer errors
+
+Use `errors.Is` to classify indexer errors. A `ProcessingError` also records
+the stage and, when available, the affected block, transaction, and log.
+
+| Error | What to check |
+| --- | --- |
+| `ErrBusy`, `ErrLeadership` | Check whether another replica holds the named lease or advanced the checkpoint. |
+| `ErrIncompatible` | Confirm the chain identity, source configuration, and projection version match the stored checkpoint. Use a new projection identity for an intentional configuration change. |
+| `ErrFinality` | Check the provider's configured tag and whether the requested `SyncTo` height is eligible. |
+| `ErrCanonical`, `ErrRetention` | Verify the checkpoint and chain history. Reconcile or rebuild the projection if rollback cannot find a retained canonical ancestor. |
+| `ErrDecode` | Compare the event subscription and ABI with the deployed contract at the affected block. |
+| `ErrCommitUnknown` | Read the checkpoint from the writable primary. When the indexer can reconcile the checkpoint, it can resume from the committed position. |
+| `ErrRangeDensity` | Narrow source filters if a single block still exceeds the log budget. |
 
 ## Verification and remaining limits
 

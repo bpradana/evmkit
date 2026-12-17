@@ -4,6 +4,9 @@ An evmkit signer exposes an Ethereum address and signs transactions or digests. 
 
 ## Choose a signer
 
+For keystores, mnemonics, or remote signatures, install the optional module
+with `go get github.com/bpradana/evmkit/signer@latest`.
+
 | Source | API |
 | --- | --- |
 | Hex key loaded from your application’s secret configuration | `evmkit.PrivateKey` |

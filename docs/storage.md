@@ -9,8 +9,8 @@ durable store and monitor the size of their transaction history.
 
 ## PostgreSQL
 
-Use the optional module at `github.com/bpradana/evmkit/journal/sql`. The
-application provides a `database/sql` connection pool and runs the migration.
+Install the SQL adapter in your module with
+`go get github.com/bpradana/evmkit/journal/sql@latest`. The application provides a `database/sql` connection pool and runs the migration.
 Use a writable primary for both writes and recovery reads.
 
 <!-- go:check (ctx context.Context, db *sql.DB, rpcURL string) (*evmkit.Client, error) -->
