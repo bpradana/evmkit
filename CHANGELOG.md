@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## v1.0.0
 
-- Refresh documentation for onboarding, production operations, and the v1 compatibility policy.
-- Add READMEs for the separately published modules and a generated reference for CLI commands and vet analyzers.
+- Establish the v1 compatibility policy for documented Go APIs and CLI behavior. The SDK and five optional modules retain their existing import paths and require Go 1.26 or later.
+- Expand the onboarding, production, migration, and recovery guides. Add a worked comparison of transaction submission with EVMKit and go-ethereum.
+- Add READMEs for each optional module and a generated reference for CLI commands and vet analyzers. CI checks that reference and compiles Go examples in the guides and module READMEs.
+- Add focused tests for project configuration, deployment metadata, and transaction explanation.
+
+[Compatibility policy](https://github.com/bpradana/evmkit/blob/v1.0.0/docs/status.md#v1-compatibility) · [Upgrade guide](https://github.com/bpradana/evmkit/blob/v1.0.0/docs/migration.md#upgrade-from-v070) · [CLI reference](https://github.com/bpradana/evmkit/blob/v1.0.0/docs/cli-reference.md)
 
 ## v0.7.0
 
