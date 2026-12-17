@@ -28,12 +28,15 @@ type journalOptions struct {
 
 func newJournalCommand() *cobra.Command {
 	var (
-		opts     journalOptions
-		sender   string
-		endpoint string
-		keyName  string
-		execute  bool
-		fillGaps bool
+		opts         journalOptions
+		sender       string
+		listState    string
+		listPlan     bool
+		listEndpoint string
+		endpoint     string
+		keyName      string
+		execute      bool
+		fillGaps     bool
 	)
 
 	cmd := &cobra.Command{
@@ -53,10 +56,13 @@ func newJournalCommand() *cobra.Command {
 		Short: "List unresolved journal transactions",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return listJournal(cmd.Context(), cmd.OutOrStdout(), opts, sender)
+			return listJournal(cmd.Context(), cmd.OutOrStdout(), opts, sender, listState, listPlan, listEndpoint)
 		},
 	}
 	list.Flags().StringVar(&sender, "from", "", "Sender address")
+	list.Flags().StringVar(&listState, "state", "pending", "Filter unresolved rows: pending, prepared, broadcast, send_unknown")
+	list.Flags().BoolVar(&listPlan, "plan", false, "Show exact nonce gaps and a read-only repair preview command")
+	list.Flags().StringVar(&listEndpoint, "rpc", os.Getenv("EVM_RPC"), "RPC URL used by --plan")
 
 	repair := &cobra.Command{
 		Use:   "repair",
@@ -161,7 +167,40 @@ func mysqlJournalConfig(raw string) (*mysql.Config, error) {
 	return config, nil
 }
 
-func listJournal(ctx context.Context, output io.Writer, opts journalOptions, sender string) error {
+func doctorStore(ctx context.Context, out io.Writer, dsn string, chainID uint64) error {
+	if dsn == "" {
+		return nil
+	}
+
+	db, dialect, err := openJournalDatabase(dsn)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = db.Close()
+	}()
+
+	if err := db.PingContext(ctx); err != nil {
+		return errors.New("doctor: database connection failed; check the configured DSN and server access")
+	}
+
+	version, err := sqljournal.New(db, dialect, chainID).SchemaVersion(ctx)
+	if err != nil {
+		return errors.New("doctor: database connected but journal schema is unavailable; run the store migration and check schema permissions")
+	}
+
+	_, err = fmt.Fprintf(out, "Database connected, journal schema v%d\n", version)
+
+	return err
+}
+
+func listJournal(ctx context.Context, output io.Writer, opts journalOptions, sender, state string, plan bool, endpoint string) error {
+	switch evmkit.EntryState(state) {
+	case "pending", evmkit.EntryPrepared, evmkit.EntryBroadcast, evmkit.EntryBroadcastUnknown:
+	default:
+		return errors.New("journal: state must be pending, prepared, broadcast, or send_unknown")
+	}
+
 	return opts.withStore(ctx, func(ctx context.Context, store evmkit.Store) error {
 		address, err := evmkit.ParseAddress(sender)
 		if err != nil {
@@ -181,10 +220,47 @@ func listJournal(ctx context.Context, output io.Writer, opts journalOptions, sen
 
 		rows := make([]row, 0, len(entries))
 		for _, entry := range entries {
+			if state != "pending" && state != string(entry.State) {
+				continue
+			}
+
 			rows = append(rows, row{
 				Hash:  entry.Hash,
 				Nonce: entry.Nonce,
 				State: entry.State,
+			})
+		}
+
+		if plan {
+			if endpoint == "" {
+				return errors.New("journal: --plan requires --rpc or EVM_RPC")
+			}
+
+			c, err := evmkit.NewFromConfig(ctx, evmkit.Config{
+				RPC:     []string{endpoint},
+				ChainID: opts.chainID,
+			}, evmkit.WithStore(store))
+			if err != nil {
+				return err
+			}
+
+			defer func() {
+				_ = c.Close()
+			}()
+
+			recovery, err := c.PlanRepair(ctx, address)
+			if err != nil {
+				return err
+			}
+
+			return writeJSON(output, struct {
+				Attempts       []row               `json:"attempts"`
+				Plan           evmkit.RecoveryPlan `json:"plan"`
+				PreviewCommand string              `json:"previewCommand"`
+			}{
+				Attempts:       rows,
+				Plan:           recovery,
+				PreviewCommand: fmt.Sprintf(`evmkit journal repair --store "$EVM_JOURNAL" --rpc "$EVM_RPC" --chain-id %d --from %s`, opts.chainID, address.Hex()),
 			})
 		}
 

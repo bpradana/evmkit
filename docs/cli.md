@@ -192,3 +192,14 @@ and limitations indicate the missing evidence.
 See the [project toolkit guide](project.md) for runnable workflows.
 
 **Next** · [Contracts and bindings](contracts.md)
+
+
+## Payment and indexer starters
+
+`evmkit init --template payments|indexer --module example.com/app` creates a
+local PostgreSQL Compose service, migration entry point, worker, and an
+offline test. Use `evmkit doctor RPC_URL --store "$DATABASE_URL"` to probe
+pending, safe, and finalized blocks and check the journal schema.
+`evmkit journal ls --state pending --plan` adds nonce gaps and a repair preview.
+Use `evmkit gen --dir out --out bindings --watch` to follow Foundry or Hardhat
+artifacts in a directory. [Payments tutorial](payments-15-minutes.md)

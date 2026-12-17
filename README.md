@@ -10,6 +10,8 @@ EVMKit is a Go SDK and CLI for EVM applications. Use go-ethereum types to read c
 
 ## Quick start
 
+For a database-backed worker, follow the [15-minute payments service tutorial](docs/payments-15-minutes.md).
+
 Use Go 1.26 or newer. Run the following commands from your Go module. In an empty project, run `go mod init example.com/myapp` first.
 
 ```sh

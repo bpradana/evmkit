@@ -46,6 +46,48 @@ func New(db *sql.DB, dialect Dialect, chainID uint64) *SQLStore {
 	}
 }
 
+// SchemaVersion checks the journal tables and indexes without migrating or
+// writing data. Version 1 is the current durable journal layout.
+func (s *SQLStore) SchemaVersion(ctx context.Context) (int, error) {
+	if s.db == nil || s.dialect != PostgreSQL && s.dialect != SQLite && s.dialect != MySQL {
+		return 0, errors.New("journal: database and supported dialect required")
+	}
+
+	for _, query := range []string{
+		"SELECT chain_id,sender,tx_hash,payment_key,nonce_value,entry_state,entry_json FROM evmkit_entries WHERE 1=0",
+		"SELECT chain_id,sender FROM evmkit_senders WHERE 1=0",
+	} {
+		rows, err := s.db.QueryContext(ctx, query)
+		if err != nil {
+			return 0, err
+		}
+
+		if err := rows.Close(); err != nil {
+			return 0, err
+		}
+	}
+
+	query := "SELECT COUNT(*) FROM pg_indexes WHERE schemaname=current_schema() AND tablename='evmkit_entries' AND indexname IN ('evmkit_entries_high_water','evmkit_entries_nonce')"
+
+	switch s.dialect {
+	case SQLite:
+		query = "SELECT COUNT(*) FROM pragma_index_list('evmkit_entries') WHERE name IN ('evmkit_entries_high_water','evmkit_entries_nonce')"
+	case MySQL:
+		query = "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='evmkit_entries' AND index_name IN ('evmkit_entries_high_water','evmkit_entries_nonce')"
+	}
+
+	var count int
+	if err := s.db.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		return 0, err
+	}
+
+	if count != 2 {
+		return 0, errors.New("journal: schema incomplete; run the store migration")
+	}
+
+	return 1, nil
+}
+
 // Migrate creates the store tables and indexes if needed.
 func (s *SQLStore) Migrate(ctx context.Context) error {
 	if s.db == nil || s.chain == 0 {

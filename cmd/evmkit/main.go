@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/bpradana/evmkit"
+
 	"github.com/spf13/cobra"
 )
 
@@ -16,6 +18,11 @@ func main() {
 
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "evmkit:", err)
+
+		if hint := evmkit.Hint(err); hint != "" {
+			fmt.Fprintln(os.Stderr, "Hint:", hint)
+		}
+
 		os.Exit(1)
 	}
 }

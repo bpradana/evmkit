@@ -11,6 +11,6 @@ use (
 
 // Keep workspace builds independent of the published tags during release preparation.
 replace (
-	github.com/bpradana/evmkit v1.0.1 => .
-	github.com/bpradana/evmkit/journal/sql v1.0.1 => ./journal/sql
+	github.com/bpradana/evmkit v1.1.0 => .
+	github.com/bpradana/evmkit/journal/sql v1.1.0 => ./journal/sql
 )

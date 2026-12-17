@@ -1,0 +1,31 @@
+package main
+
+import (
+	"math/big"
+	"strings"
+	"testing"
+
+	"github.com/bpradana/evmkit/contract"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+)
+
+func TestTransferProjectionABI(t *testing.T) {
+	spec, err := contract.ParseABI(strings.NewReader(transferABI))
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := spec.Events["Transfer"]
+	sender, recipient := common.Address{1}, common.Address{2}
+	data, err := event.Inputs.NonIndexed().Pack(big.NewInt(42))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := contract.DecodeEvent[transfer](event, types.Log{
+		Topics: []common.Hash{event.ID, common.BytesToHash(sender[:]), common.BytesToHash(recipient[:])},
+		Data:   data,
+	})
+	if err != nil || decoded.Value.From != sender || decoded.Value.To != recipient || decoded.Value.Value.Int64() != 42 {
+		t.Fatalf("decoded transfer = %+v, %v", decoded, err)
+	}
+}

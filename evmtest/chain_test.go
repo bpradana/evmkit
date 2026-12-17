@@ -3,6 +3,7 @@ package evmtest
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"testing"
 	"time"
 
@@ -74,4 +75,31 @@ func ExampleOpen() {
 
 	fmt.Println(units.FormatEther(balance))
 	// Output: 10000
+}
+
+func TestStallMiningAndReorg(t *testing.T) {
+	c := New(t)
+	c.Mine(2)
+	original := c.Snapshot()
+
+	resume := c.StallMining()
+	c.Mine(1)
+
+	if c.Snapshot() != original {
+		t.Fatal("mined during a stall")
+	}
+
+	resume()
+	resume()
+	c.Reorg(1)
+
+	head, err := c.Client().BlockNumber(t.Context())
+	if err != nil || head != 3 {
+		t.Fatalf("replacement height = %d, %v", head, err)
+	}
+
+	oldHeight, err := c.Client().HeaderByNumber(t.Context(), big.NewInt(2))
+	if err != nil || oldHeight.Hash() == original {
+		t.Fatalf("old tip was not replaced: %v", err)
+	}
 }

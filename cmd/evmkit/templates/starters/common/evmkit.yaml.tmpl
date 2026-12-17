@@ -1,0 +1,12 @@
+version: 1
+project:
+  name: "@PROJECT@"
+default_network: local
+networks:
+  local:
+    chain_id: 31337
+    rpc:
+      - ${EVM_RPC:-http://127.0.0.1:8545}
+storage:
+  driver: postgres
+  dsn: ${DATABASE_URL}

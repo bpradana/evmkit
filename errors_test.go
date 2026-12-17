@@ -91,3 +91,18 @@ func TestRecoveryHintsAndBundledRevertArguments(t *testing.T) {
 		t.Fatalf("reason = %q, want %q", got, want)
 	}
 }
+
+func TestErrorActionCategories(t *testing.T) {
+	err := errors.Join(ErrCommitUnknown, ErrUnavailable)
+	if !Uncertain(err) || Retryable(err) || UserFault(err) {
+		t.Fatalf("incorrect category for %v", err)
+	}
+
+	if !Retryable(ErrRateLimited) || !UserFault(ErrMissingKey) {
+		t.Fatal("known errors missed their categories")
+	}
+
+	if Hint(ErrMissingKey) == "" || Hint(err) == "" {
+		t.Fatal("expected an actionable hint")
+	}
+}

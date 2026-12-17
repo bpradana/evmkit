@@ -3,7 +3,7 @@ module github.com/bpradana/evmkit/journal/sql
 go 1.26.0
 
 require (
-	github.com/bpradana/evmkit v1.0.1
+	github.com/bpradana/evmkit v1.1.0
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.10.9

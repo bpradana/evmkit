@@ -770,7 +770,7 @@ func (p *Pending) replaceLocked(ctx context.Context, cancel bool, o bumpOptions)
 		})
 	}
 
-	return next, err
+	return next, recoverableError(next, err)
 }
 
 // String describes the transaction and its submission state for logging.

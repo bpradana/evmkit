@@ -4,22 +4,24 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/bpradana/evmkit/config"
 	"github.com/spf13/cobra"
 )
 
-//go:embed templates/init/*.tmpl
+//go:embed templates/init/*.tmpl templates/starters/*/*.tmpl
 var starterTemplates embed.FS
 
 var starterModulePath = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[A-Za-z0-9._~-]+)+$`)
 
 func newInitCommand() *cobra.Command {
-	var directory, module, project string
+	var directory, module, project, template string
 
 	cmd := &cobra.Command{
 		Use:   "init --module example.com/myapp",
@@ -27,7 +29,7 @@ func newInitCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if project != "" {
-				if module != "" {
+				if module != "" || template != "" {
 					return fmt.Errorf("init: select either --project or --module")
 				}
 
@@ -38,7 +40,7 @@ func newInitCommand() *cobra.Command {
 				return fmt.Errorf("init: provide a Go module path such as example.com/myapp")
 			}
 
-			if err := scaffold(directory, module); err != nil {
+			if err := scaffold(directory, module, template); err != nil {
 				return err
 			}
 
@@ -51,18 +53,38 @@ func newInitCommand() *cobra.Command {
 	cmd.Flags().StringVar(&directory, "dir", ".", "Destination directory")
 	cmd.Flags().StringVar(&module, "module", "", "Go module path")
 	cmd.Flags().StringVar(&project, "project", "", "Create only a project configuration with this name")
+	cmd.Flags().StringVar(&template, "template", "", "Starter template: payments or indexer")
 
 	return cmd
 }
 
-func scaffold(directory, module string) error {
-	entries, err := starterTemplates.ReadDir("templates/init")
-	if err != nil {
-		return err
+func scaffold(directory, module, template string) error {
+	directories := []string{"templates/init"}
+
+	switch template {
+	case "":
+	case "payments", "indexer":
+		directories = append(directories, "templates/starters/common", "templates/starters/"+template)
+	default:
+		return fmt.Errorf("init: unknown template %q; use payments or indexer", template)
 	}
 
-	for _, entry := range entries {
-		path := filepath.Join(directory, starterFilename(entry.Name()))
+	files := make(map[string]string)
+
+	for _, dir := range directories {
+		entries, err := starterTemplates.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+
+		for _, entry := range entries {
+			files[starterFilename(entry.Name())] = dir + "/" + entry.Name()
+		}
+	}
+
+	names := slices.Sorted(maps.Keys(files))
+	for _, name := range names {
+		path := filepath.Join(directory, name)
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			if err == nil {
 				return fmt.Errorf("init: %s already exists", path)
@@ -76,13 +98,12 @@ func scaffold(directory, module string) error {
 		return err
 	}
 
-	for _, entry := range entries {
-		data, err := starterTemplates.ReadFile("templates/init/" + entry.Name())
+	for _, name := range names {
+		data, err := starterTemplates.ReadFile(files[name])
 		if err != nil {
 			return err
 		}
 
-		name := starterFilename(entry.Name())
 		if name == "evmkit.yaml" {
 			project := filepath.Base(module)
 			if !config.ValidName(project) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -169,13 +170,22 @@ func (w *Wallet) sendStoredRaw(ctx context.Context, p *Pending, from common.Addr
 
 		for _, existing := range entries {
 			if existing.Hash == entry.Hash {
+				if w.c.requireKeys && strings.TrimSpace(existing.Key) == "" {
+					return Entry{}, ErrMissingKey
+				}
+
 				exact = existing
+
 				return Entry{}, nil
 			}
 		}
 
 		if len(entries) != 0 {
 			return Entry{}, ErrNonceConflict
+		}
+
+		if w.c.requireKeys {
+			return Entry{}, ErrMissingKey
 		}
 
 		if nonceErr != nil {

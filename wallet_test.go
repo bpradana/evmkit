@@ -1,11 +1,14 @@
 package evmkit_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -372,5 +375,61 @@ func BenchmarkJournalKeyLookup(b *testing.B) {
 		if _, err := wallet.Pending(ctx, "existing"); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestStrictWalletKeysAndRecoverableError(t *testing.T) {
+	chain := evmtest.New(t, evmkit.WithRequireKeys())
+	wallet := chain.Client().WithSigner(chain.Account("alice"))
+	ctx := t.Context()
+	tx := evmkit.Tx{
+		To: chain.Account("bob").Address(),
+	}
+
+	if p, err := wallet.Send(ctx, tx); p != nil || !errors.Is(err, evmkit.ErrMissingKey) || !evmkit.UserFault(err) {
+		t.Fatalf("unkeyed send = %v, %v", p, err)
+	}
+
+	signed, err := wallet.Prepare(ctx, tx, evmkit.Key("prepare"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chain.DropNextReply()
+
+	_, err = wallet.SendRaw(ctx, signed)
+
+	var failure *evmkit.SubmissionError
+	if !errors.As(err, &failure) || !evmkit.Uncertain(err) || evmkit.Retryable(err) || failure.Attempt == nil {
+		t.Fatalf("recovery error = %v", err)
+	}
+
+	hash, _ := failure.Attempt.Hash()
+	if hash != signed.Hash() {
+		t.Fatalf("recovery hash = %s, want %s", hash, signed.Hash())
+	}
+
+	chain.Mine(1)
+
+	if _, err := failure.Attempt.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVolatileJournalWarningOncePerLiveClient(t *testing.T) {
+	var output bytes.Buffer
+
+	chain := evmtest.New(t, evmkit.WithLogger(slog.New(slog.NewTextHandler(&output, nil))))
+	chain.Client().WithSigner(nil)
+
+	if strings.Contains(output.String(), "journal is in memory") {
+		t.Fatal("warning without a signer")
+	}
+
+	chain.Client().WithSigner(chain.Account("alice"))
+	chain.Client().WithSigner(chain.Account("bob"))
+
+	if count := strings.Count(output.String(), "journal is in memory"); count != 1 {
+		t.Fatalf("got %d warnings: %s", count, output.String())
 	}
 }

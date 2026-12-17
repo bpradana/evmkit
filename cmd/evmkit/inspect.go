@@ -24,6 +24,7 @@ func newDoctorCommand() *cobra.Command {
 		network   string
 		endpoints []string
 		database  bool
+		storeURL  string
 	)
 
 	cmd := &cobra.Command{
@@ -32,25 +33,26 @@ func newDoctorCommand() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return doctorProject(cmd, network, endpoints, timeout, database)
+				return doctorProject(cmd, network, endpoints, timeout, database, storeURL)
 			}
 
 			if network != "" || len(endpoints) != 0 || database {
 				return errors.New("doctor: positional RPC cannot be combined with project flags")
 			}
 
-			return doctor(cmd.Context(), cmd.OutOrStdout(), args[0], timeout)
+			return doctor(cmd.Context(), cmd.OutOrStdout(), args[0], timeout, storeURL)
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Second, "Timeout for the diagnostic session")
 	cmd.Flags().StringVar(&network, "network", "", "Project network")
 	cmd.Flags().StringSliceVar(&endpoints, "rpc", nil, "Override project RPC endpoints")
-	cmd.Flags().BoolVar(&database, "database", false, "Check configured database connectivity")
+	cmd.Flags().BoolVar(&database, "database", false, "Check configured store connectivity and schema")
+	cmd.Flags().StringVar(&storeURL, "store", "", "PostgreSQL or MySQL store URL for schema checks")
 
 	return cmd
 }
 
-func doctor(ctx context.Context, out io.Writer, endpoint string, timeout time.Duration) error {
+func doctor(ctx context.Context, out io.Writer, endpoint string, timeout time.Duration, storeURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -64,8 +66,14 @@ func doctor(ctx context.Context, out io.Writer, endpoint string, timeout time.Du
 		_ = c.Close()
 	}()
 
-	connect := time.Since(start).Round(time.Millisecond)
+	if err := doctorRPC(ctx, out, c, time.Since(start).Round(time.Millisecond)); err != nil {
+		return err
+	}
 
+	return doctorStore(ctx, out, storeURL, c.ChainID())
+}
+
+func doctorRPC(ctx context.Context, out io.Writer, c *evmkit.Client, connect time.Duration) error {
 	head, err := c.BlockNumber(ctx)
 	if err != nil {
 		return err
@@ -73,7 +81,13 @@ func doctor(ctx context.Context, out io.Writer, endpoint string, timeout time.Du
 
 	var raw json.RawMessage
 
-	pending := c.RPC().CallContext(ctx, &raw, "eth_getBlockByNumber", "pending", false) == nil
+	probeBlock := func(tag string) bool {
+		var block json.RawMessage
+
+		return c.RPC().CallContext(ctx, &block, "eth_getBlockByNumber", tag, false) == nil &&
+			len(block) != 0 && string(block) != "null"
+	}
+	pending, safe, finalized := probeBlock("pending"), probeBlock("safe"), probeBlock("finalized")
 	debug := c.RPC().CallContext(ctx, &raw, "debug_traceCall", map[string]any{"to": common.Address{}}, "latest", map[string]string{"tracer": "callTracer"}) == nil
 
 	var archived hexutil.Big
@@ -84,8 +98,8 @@ func doctor(ctx context.Context, out io.Writer, endpoint string, timeout time.Du
 	}
 
 	archive := c.RPC().CallContext(ctx, &archived, "eth_getBalance", common.Address{}, hexutil.EncodeUint64(old)) == nil
-	_, err = fmt.Fprintf(out, "Chain: %s (%d)\nHead: %d\nConnect: %s\nPending blocks: %t\nTrace calls: %t\nHistorical state at %d: %t\n\nConfig\n  ChainID: %d\n  RPC: [your endpoint]\n  Mode: read_only\n",
-		c.Chain().Name, c.ChainID(), head, connect, pending, debug, old, archive, c.ChainID(),
+	_, err = fmt.Fprintf(out, "Chain: %s (%d)\nHead: %d\nConnect: %s\nPending blocks: %t\nSafe blocks: %t\nFinalized blocks: %t\nTrace calls: %t\nHistorical state at %d: %t\n\nConfig\n  ChainID: %d\n  RPC: [your endpoint]\n  Mode: read_only\n",
+		c.Chain().Name, c.ChainID(), head, connect, pending, safe, finalized, debug, old, archive, c.ChainID(),
 	)
 
 	return err

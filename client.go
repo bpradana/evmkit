@@ -29,27 +29,28 @@ import (
 // and waits for tracked work to exit.
 type Client struct {
 	settings
-	cfg          Config
-	endpoints    []*endpoint
-	handler      Handler
-	life         context.Context
-	cancel       context.CancelFunc
-	mu           sync.Mutex
-	active       sync.WaitGroup
-	closed       bool
-	closeOnce    sync.Once
-	closeErr     error
-	requestID    atomic.Uint64
-	rpcSlots     chan struct{}
-	rotation     atomic.Uint64
-	rawEth       *ethclient.Client
-	routedEth    *ethclient.Client
-	ownedENS     *Client
-	ensCache     sync.Map
-	accounts     sync.Map
-	poolKeys     sync.Map
-	customErrors sync.Map
-	batcher      *autoBatcher
+	cfg                  Config
+	endpoints            []*endpoint
+	handler              Handler
+	life                 context.Context
+	cancel               context.CancelFunc
+	mu                   sync.Mutex
+	active               sync.WaitGroup
+	closed               bool
+	closeOnce            sync.Once
+	volatileStoreWarning sync.Once
+	closeErr             error
+	requestID            atomic.Uint64
+	rpcSlots             chan struct{}
+	rotation             atomic.Uint64
+	rawEth               *ethclient.Client
+	routedEth            *ethclient.Client
+	ownedENS             *Client
+	ensCache             sync.Map
+	accounts             sync.Map
+	poolKeys             sync.Map
+	customErrors         sync.Map
+	batcher              *autoBatcher
 }
 
 func connect(ctx context.Context, s settings) (*Client, error) {

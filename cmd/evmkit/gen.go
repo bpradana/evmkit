@@ -94,16 +94,18 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 		return errors.New("gen: --address cannot be combined with --abi, --dir, or --watch")
 	}
 
+	if opts.check && opts.watch {
+		return errors.New("gen: --check and --watch are mutually exclusive")
+	}
+
 	if opts.dir != "" {
-		return generateDirectory(ctx, stderr, opts)
+		return watchGeneration(ctx, stderr, opts.watch, func() error {
+			return generateDirectory(ctx, stderr, opts)
+		})
 	}
 
 	if (opts.input == "" && opts.address == "") || !token.IsIdentifier(opts.pkg) {
 		return errors.New("gen requires --abi or --address, and a valid --pkg")
-	}
-
-	if opts.check && opts.watch {
-		return errors.New("gen: --check and --watch are mutually exclusive")
 	}
 
 	if opts.name == "" {
@@ -202,11 +204,16 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 
 		return nil
 	}
-	if err := once(); err != nil {
+
+	return watchGeneration(ctx, stderr, opts.watch, once)
+}
+
+func watchGeneration(ctx context.Context, stderr io.Writer, watch bool, generate func() error) error {
+	if err := generate(); err != nil {
 		return err
 	}
 
-	if !opts.watch {
+	if !watch {
 		return nil
 	}
 
@@ -218,7 +225,7 @@ func generate(ctx context.Context, stderr io.Writer, opts genOptions) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := once(); err != nil {
+			if err := generate(); err != nil {
 				_, _ = fmt.Fprintln(stderr, "evmkit gen:", err)
 			}
 		}
@@ -323,8 +330,8 @@ func staleBinding(path string, existing, generated []byte) error {
 }
 
 func generateDirectory(ctx context.Context, stderr io.Writer, opts genOptions) error {
-	if opts.input != "" || opts.pkg != "" || opts.name != "" || opts.watch {
-		return errors.New("gen: --dir derives names and cannot be combined with --abi, --pkg, --type, or --watch")
+	if opts.input != "" || opts.pkg != "" || opts.name != "" {
+		return errors.New("gen: --dir derives names and cannot be combined with --abi, --pkg, or --type")
 	}
 
 	var inputs []genOptions
@@ -370,6 +377,7 @@ func generateDirectory(ctx context.Context, stderr io.Writer, opts genOptions) e
 		used[pkg] = path
 		input := opts
 		input.dir = ""
+		input.watch = false
 		input.input = path
 		input.pkg = pkg
 		input.out = filepath.Join(opts.out, pkg)

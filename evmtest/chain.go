@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,15 +29,16 @@ type Account struct {
 
 // Chain contains a go-ethereum simulated backend and an evmkit client.
 type Chain struct {
-	t         testing.TB
-	backend   *simulated.Backend
-	transport *chainTransport
-	client    *evmkit.Client
-	accounts  map[string]Account
-	mu        sync.Mutex
-	faults    []Fault
-	closeOnce sync.Once
-	closeErr  error
+	t            testing.TB
+	backend      *simulated.Backend
+	transport    *chainTransport
+	client       *evmkit.Client
+	accounts     map[string]Account
+	mu           sync.Mutex
+	faults       []Fault
+	miningStalls atomic.Int32
+	closeOnce    sync.Once
+	closeErr     error
 }
 
 // New starts a chain and registers cleanup. Its keys are public test fixtures.
@@ -187,6 +190,10 @@ func (c *Chain) Account(name string) Account {
 
 // Mine seals n blocks.
 func (c *Chain) Mine(n int) {
+	if c.miningStalls.Load() > 0 {
+		return
+	}
+
 	for range n {
 		c.backend.Commit()
 	}
@@ -214,6 +221,45 @@ func (c *Chain) ForkFrom(parent common.Hash) {
 	if err := c.backend.Fork(parent); err != nil {
 		c.fail(err)
 	}
+}
+
+// StallMining pauses Mine and returns an idempotent resume function.
+func (c *Chain) StallMining() func() {
+	c.miningStalls.Add(1)
+
+	return sync.OnceFunc(func() {
+		c.miningStalls.Add(-1)
+	})
+}
+
+// DropNextReply accepts the next broadcast and hides its response.
+func (c *Chain) DropNextReply() {
+	c.Faults(TimeoutAfterAccept())
+}
+
+// Reorg replaces depth canonical blocks and seals one additional block to
+// make the replacement branch longer. It advances time to distinguish the branches.
+func (c *Chain) Reorg(depth int) {
+	ctx := context.Background()
+
+	head, err := c.backend.Client().BlockNumber(ctx)
+	if err != nil {
+		c.fail(err)
+	}
+
+	if depth <= 0 || uint64(depth) > head || c.miningStalls.Load() > 0 {
+		c.fail(fmt.Errorf("evmtest: cannot reorg %d blocks at height %d", depth, head))
+	}
+
+	parent, err := c.backend.Client().HeaderByNumber(ctx, new(big.Int).SetUint64(head-uint64(depth)))
+	if err != nil {
+		c.fail(err)
+	}
+
+	c.backend.Rollback()
+	c.ForkFrom(parent.Hash())
+	c.Warp(2 * time.Hour)
+	c.Mine(depth)
 }
 
 // Fault changes the outcome of the next matching RPC request.

@@ -194,7 +194,7 @@ func generateProject(cmd *cobra.Command, args []string, opts genOptions) error {
 	return nil
 }
 
-func doctorProject(cmd *cobra.Command, network string, endpoints []string, timeout time.Duration, database bool) error {
+func doctorProject(cmd *cobra.Command, network string, endpoints []string, timeout time.Duration, database bool, storeURL string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 	defer cancel()
 
@@ -203,26 +203,13 @@ func doctorProject(cmd *cobra.Command, network string, endpoints []string, timeo
 		return err
 	}
 
-	if database {
+	if database && storeURL == "" {
 		if cfg.Storage == nil {
 			return errors.New("doctor: configure storage before requesting a database check")
 		}
 
-		dsn, err := cfg.Storage.ResolveDSN()
+		storeURL, err = cfg.Storage.ResolveDSN()
 		if err != nil {
-			return err
-		}
-
-		db, _, err := openJournalDatabase(dsn)
-		if err != nil {
-			return err
-		}
-
-		if err := errors.Join(db.PingContext(ctx), db.Close()); err != nil {
-			return errors.New("doctor: database connection failed; check the configured DSN and server access")
-		}
-
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Database connection verified"); err != nil {
 			return err
 		}
 	}
@@ -247,6 +234,8 @@ func doctorProject(cmd *cobra.Command, network string, endpoints []string, timeo
 		}
 	}
 
+	started := time.Now()
+
 	client, name, err := projectClient(ctx, cfg, network, endpoints)
 	if err != nil {
 		return err
@@ -255,13 +244,15 @@ func doctorProject(cmd *cobra.Command, network string, endpoints []string, timeo
 		_ = client.Close()
 	}()
 
-	head, err := client.BlockNumber(ctx)
-	if err != nil {
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Network %s\n", name); err != nil {
 		return err
 	}
 
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Network %s, chain %d, head %d\n", name, client.ChainID(), head)
-	if err != nil {
+	if err := doctorRPC(ctx, cmd.OutOrStdout(), client, time.Since(started).Round(time.Millisecond)); err != nil {
+		return err
+	}
+
+	if err := doctorStore(ctx, cmd.OutOrStdout(), storeURL, client.ChainID()); err != nil {
 		return err
 	}
 

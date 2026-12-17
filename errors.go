@@ -1,6 +1,7 @@
 package evmkit
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -351,9 +352,101 @@ var errorGuidance = map[ErrorCode]ErrorGuidance{
 	},
 }
 
+// Hint returns a short operator action for recognized errors.
+func Hint(err error) string {
+	for _, code := range []ErrorCode{ErrCommitUnknown, ErrBroadcastUnknown, ErrBroadcastAcknowledged} {
+		if errors.Is(err, code) {
+			hint, _ := code.Guidance()
+			return hint.Hint
+		}
+	}
+
+	var revert *RevertError
+	if errors.As(err, &revert) {
+		switch {
+		case strings.Contains(revert.Reason, "ERC20InsufficientAllowance"):
+			return "Check token allowance for the spender."
+		case strings.Contains(revert.Reason, "ERC20InsufficientBalance"):
+			return "Check the sender's token balance."
+		}
+
+		return "Inspect the decoded contract error before retrying."
+	}
+
+	var code ErrorCode
+	if errors.As(err, &code) {
+		hint, _ := code.Guidance()
+		return hint.Hint
+	}
+
+	return ""
+}
+
 // IsRetryable reports whether a transient RPC failure may succeed on retry.
 func IsRetryable(err error) bool {
 	return !errors.Is(err, ErrBroadcastUnknown) && (errors.Is(err, ErrUnavailable) || errors.Is(err, ErrRateLimited))
+}
+
+// Uncertain reports that transaction submission or persistence needs reconciliation.
+func Uncertain(err error) bool {
+	return errors.Is(err, ErrBroadcastUnknown) || errors.Is(err, ErrCommitUnknown)
+}
+
+// Retryable reports transient failures suitable for backoff. For writes, retry
+// with the same key and reconcile any recoverable attempt first.
+func Retryable(err error) bool {
+	return !Uncertain(err) && !errors.Is(err, ErrBroadcastAcknowledged) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && IsRetryable(err)
+}
+
+// UserFault reports validation, configuration or other caller-correctable errors.
+// Other failures can require examining the underlying error or chain state.
+func UserFault(err error) bool {
+	if Uncertain(err) || Retryable(err) {
+		return false
+	}
+
+	var config *ConfigError
+	if errors.As(err, &config) {
+		return true
+	}
+
+	for _, code := range []ErrorCode{
+		ErrMissingKey, ErrMissingTransaction, ErrSignerMismatch,
+		ErrInvalidSimulation, ErrInvalidWaitOptions, ErrInvalidFees,
+		ErrMissingBytecode, ErrInvalidValue, ErrInvalidPrivateKey,
+		ErrMissingGasLimit, ErrInvalidBlock, ErrNoSigner, ErrInvalidTypedTx,
+		ErrMissingAuthorizations, ErrInvalidAuthorization, ErrInvalidBlobSidecar,
+		ErrInvalidAddress, ErrMissingRecipient, ErrWrongChain, ErrReadOnly,
+		ErrInsufficientFunds, ErrKeyReused, ErrMaxFeeExceeded,
+	} {
+		if errors.Is(err, code) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// SubmissionError retains a signed attempt when submission or waiting fails.
+// Use errors.As to recover the handle even if the caller discarded the first result.
+type SubmissionError struct {
+	Attempt *Pending
+	Cause   error
+}
+
+// Error reports the signed transaction identity and failure.
+func (e *SubmissionError) Error() string {
+	if e.Attempt == nil || e.Attempt.tx == nil {
+		return fmt.Sprint(e.Cause)
+	}
+
+	return fmt.Sprintf("transaction %s: %v", e.Attempt.tx.Hash(), e.Cause)
+}
+
+// Unwrap preserves errors.Is and errors.As for the original failure.
+func (e *SubmissionError) Unwrap() error {
+	return e.Cause
 }
 
 // TransactionError identifies a signed attempt when SendAndWait returns an
@@ -365,6 +458,10 @@ type TransactionError struct {
 }
 
 func (e *TransactionError) Error() string {
+	if submission, ok := e.Cause.(*SubmissionError); ok {
+		return submission.Error()
+	}
+
 	return fmt.Sprintf("transaction %s: %v", e.Hash, e.Cause)
 }
 

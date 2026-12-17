@@ -66,6 +66,17 @@ uncertain commits on the primary by the original key, or by the nonce and
 hash from `*evmkit.CommitError`. MariaDB and MySQL versions older than 8.4
 are outside the tested support scope.
 
+## Require transaction keys
+
+Use `evmkit.WithRequireKeys()` for payment workers. Managed live writes,
+including preparation and deployments, require a nonblank `evmkit.Key`.
+Raw submission can rebroadcast bytes from an existing keyed attempt.
+Recovery and replacement keep the original attempt's identity.
+
+The first signer attached to a live client using the built-in memory store
+triggers a warning. Use durable storage to preserve signed attempts and
+idempotency across process restarts.
+
 ## Sender contention
 
 For a new `Send` or `Prepare`, evmkit reads the pending balance and pending

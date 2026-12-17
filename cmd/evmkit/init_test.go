@@ -36,3 +36,26 @@ func TestInitProject(t *testing.T) {
 		t.Fatal("second init overwrote an existing project")
 	}
 }
+
+func TestInitPostgresTemplates(t *testing.T) {
+	for _, name := range []string{"payments", "indexer"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+
+			args := []string{"init", "--template", name, "--module", "example.com/myapp", "--dir", dir}
+			if err := run(t.Context(), args); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, file := range []string{"compose.yaml", "main.go", "main_test.go", "go.mod", ".env.example", "evmkit.yaml"} {
+				if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+					t.Error(err)
+				}
+			}
+
+			if err := run(t.Context(), args); err == nil {
+				t.Fatal("scaffold overwrote an existing file")
+			}
+		})
+	}
+}

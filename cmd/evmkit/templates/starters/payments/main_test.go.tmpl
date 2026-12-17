@@ -1,0 +1,33 @@
+package main
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/evmtest"
+	"github.com/bpradana/evmkit/units"
+)
+
+func TestRecoverPayment(t *testing.T) {
+	chain := evmtest.New(t, evmkit.WithRequireKeys())
+	wallet := chain.Client().WithSigner(chain.Account("alice"))
+	recipient := chain.Account("bob").Address()
+	ctx := t.Context()
+	payment := evmkit.Tx{
+		To:    recipient,
+		Value: units.Ether("1"),
+	}
+
+	chain.DropNextReply()
+	_, err := wallet.Send(ctx, payment, evmkit.Key("invoice-001"))
+	var failure *evmkit.SubmissionError
+	if !evmkit.Uncertain(err) || !errors.As(err, &failure) {
+		t.Fatalf("expected a recoverable submission error, got %v", err)
+	}
+	chain.Mine(1)
+	if _, err := failure.Attempt.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	evmtest.AssertBalance(t, chain, recipient, units.Ether("10001"))
+}

@@ -664,10 +664,11 @@ Usage:
   evmkit doctor [RPC_URL] [flags]
 
 Flags:
-      --database           Check configured database connectivity
+      --database           Check configured store connectivity and schema
   -h, --help               help for doctor
       --network string     Project network
       --rpc strings        Override project RPC endpoints
+      --store string       PostgreSQL or MySQL store URL for schema checks
       --timeout duration   Timeout for the diagnostic session (default 15s)
 
 Global Flags:
@@ -901,10 +902,11 @@ Usage:
   evmkit init --module example.com/myapp [flags]
 
 Flags:
-      --dir string       Destination directory (default ".")
-  -h, --help             help for init
-      --module string    Go module path
-      --project string   Create only a project configuration with this name
+      --dir string        Destination directory (default ".")
+  -h, --help              help for init
+      --module string     Go module path
+      --project string    Create only a project configuration with this name
+      --template string   Starter template: payments or indexer
 
 Global Flags:
       --config string   Project configuration path
@@ -943,8 +945,11 @@ Usage:
   evmkit journal ls [flags]
 
 Flags:
-      --from string   Sender address
-  -h, --help          help for ls
+      --from string    Sender address
+  -h, --help           help for ls
+      --plan           Show exact nonce gaps and a read-only repair preview command
+      --rpc string     RPC URL used by --plan
+      --state string   Filter unresolved rows: pending, prepared, broadcast, send_unknown (default "pending")
 
 Global Flags:
       --chain-id uint   Journal chain ID

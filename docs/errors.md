@@ -1,5 +1,22 @@
 # Error reference
 
+## Choose the next action
+
+- `evmkit.Uncertain(err)` identifies persistence or broadcast outcomes
+  that require reconciliation with the same key and signed attempt.
+- `evmkit.Retryable(err)` identifies transient RPC failures for backoff.
+  Preserve the logical operation key when retrying a write.
+- `evmkit.UserFault(err)` identifies validation and caller-correctable
+  failures. `evmkit.Hint(err)` gives a short action where one is known.
+
+Use `errors.As` with a `*evmkit.SubmissionError` to recover an attempt from
+an error returned by a write, even if an intermediate function discarded
+the pending result. `errors.Is` and `errors.As` still reach the underlying
+errors. For generated custom errors, declare a pointer to the error type
+and pass its address to `errors.As`, for example
+`var insufficient *vault.InsufficientShares; errors.As(err, &insufficient)`.
+
+
 Use `errors.Is` to classify failures and `errors.As` to inspect typed errors. `ErrorCode.Guidance()` supplies hints, retry advice, and a link for user-facing diagnostics. `IsRetryable` identifies transient RPC failures, so the caller must also check whether the operation can be repeated.
 
 - [Submission and recovery](#errbroadcastunknown)

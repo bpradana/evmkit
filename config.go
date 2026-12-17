@@ -74,19 +74,20 @@ func redactURL(s string) string {
 
 type settings struct {
 	Config
-	chain     chains.Chain
-	prefix    string
-	logger    *slog.Logger
-	transport Transport
-	gas       GasStrategy
-	store     Store
-	cache     Cache
-	ens       *Client
-	outer     []Middleware
-	inner     map[string][]Middleware
-	backoff   Backoff
-	hooks     Hooks
-	telemetry []Telemetry
+	chain       chains.Chain
+	prefix      string
+	logger      *slog.Logger
+	requireKeys bool
+	transport   Transport
+	gas         GasStrategy
+	store       Store
+	cache       Cache
+	ens         *Client
+	outer       []Middleware
+	inner       map[string][]Middleware
+	backoff     Backoff
+	hooks       Hooks
+	telemetry   []Telemetry
 }
 
 // Option sets a client configuration value or dependency.
@@ -195,6 +196,14 @@ func WithFeeBump(percent float64, n int) Option {
 func WithSimulation(enabled bool) Option {
 	return func(s *settings) {
 		s.Simulate = &enabled
+	}
+}
+
+// WithRequireKeys requires nonempty idempotency keys for managed live writes.
+// Raw bytes must match a keyed prepared attempt. Recovery and replacement keep their original identity.
+func WithRequireKeys() Option {
+	return func(s *settings) {
+		s.requireKeys = true
 	}
 }
 

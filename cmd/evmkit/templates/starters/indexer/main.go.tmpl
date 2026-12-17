@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"log"
+	"math/big"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+
+	"github.com/bpradana/evmkit"
+	"github.com/bpradana/evmkit/chains"
+	"github.com/bpradana/evmkit/contract"
+	"github.com/bpradana/evmkit/indexer"
+	"github.com/ethereum/go-ethereum/common"
+	_ "github.com/lib/pq"
+)
+
+const transferABI = `[{"type":"event","name":"Transfer","inputs":[{"name":"from","type":"address","indexed":true},{"name":"to","type":"address","indexed":true},{"name":"value","type":"uint256"}]}]`
+
+type transfer struct {
+	From  common.Address
+	To    common.Address
+	Value *big.Int
+}
+
+func main() {
+	migrate := flag.Bool("migrate-only", false, "Create projection and checkpoint tables")
+	once := flag.Bool("once", false, "Backfill once and exit")
+	flag.Parse()
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	if err := run(ctx, *migrate, *once); err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, migrate, once bool) error {
+	dsn, endpoint := os.Getenv("DATABASE_URL"), os.Getenv("EVM_RPC")
+	if dsn == "" || endpoint == "" {
+		return errors.New("set DATABASE_URL and EVM_RPC")
+	}
+
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = db.Close()
+	}()
+
+	client, err := evmkit.Dial(ctx, endpoint, evmkit.WithReadOnly(), evmkit.WithChain(chains.Lookup(31337)))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	idx, err := indexer.New(client, db, indexer.Config{
+		Name:     "token-transfers",
+		Finality: indexer.Confirmations(1),
+	})
+	if err != nil {
+		return err
+	}
+
+	if migrate {
+		if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS transfers (
+			block_hash text, log_index bigint, sender text, recipient text, amount text,
+			PRIMARY KEY (block_hash, log_index))`); err != nil {
+			return err
+		}
+		return idx.Migrate(ctx)
+	}
+
+	address, err := evmkit.ParseAddress(os.Getenv("TOKEN_ADDRESS"))
+	if err != nil {
+		return err
+	}
+	start, err := strconv.ParseUint(os.Getenv("START_BLOCK"), 10, 64)
+	if err != nil {
+		return errors.New("set START_BLOCK to the inclusive deployment block")
+	}
+	spec, err := contract.ParseABI(strings.NewReader(transferABI))
+	if err != nil {
+		return err
+	}
+
+	source := indexer.Contract(indexer.Deployment{
+		Address:    address,
+		StartBlock: start,
+	}, indexer.On(spec.Events["Transfer"], insertTransfer))
+	if err := idx.Register(source); err != nil {
+		return err
+	}
+	if once {
+		return idx.Sync(ctx)
+	}
+
+	return idx.Run(ctx)
+}
+
+func insertTransfer(ctx context.Context, tx *sql.Tx, event contract.Event[transfer]) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO transfers (block_hash, log_index, sender, recipient, amount)
+		VALUES ($1,$2,$3,$4,$5)`, event.Raw.BlockHash.Hex(), event.Raw.Index, event.Value.From.Hex(), event.Value.To.Hex(), event.Value.Value.String())
+
+	return err
+}

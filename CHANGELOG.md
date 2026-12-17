@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.0
+
+- Add error action helpers, recoverable submission errors, opt-in strict transaction keys, and a one-time live memory journal warning.
+- Add PostgreSQL payment and indexer starters and an end-to-end payment tutorial. Expand doctor with safe and finalized block probes and read-only journal schema checks.
+- Filter unresolved journal attempts and preview nonce-gap repair. Add directory watch mode for Foundry and Hardhat artifacts.
+- Expose replacement, stuck nonce, and indexer lag metrics with a sample Grafana dashboard.
+- Add test-chain helpers for lost replies, mining stalls, deterministic reorgs, and Arbitrum-style posting gas and OP-style L1 fee fixtures.
+
+[Payments tutorial](https://github.com/bpradana/evmkit/blob/v1.1.0/docs/payments-15-minutes.md) · [CLI reference](https://github.com/bpradana/evmkit/blob/v1.1.0/docs/cli-reference.md)
+
 ## v1.0.1
 
 - Estimate gas for cancellation and authorized nonce-gap fills, with a 21,000 minimum. The estimate can include rollup posting costs and execution by EIP-7702-delegated senders.

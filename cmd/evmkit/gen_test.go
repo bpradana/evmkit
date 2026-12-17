@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bpradana/evmkit"
 	"github.com/bpradana/evmkit/cmd/evmkit/testdata/registry"
@@ -260,5 +262,69 @@ func TestGeneratorRegistryTypedRevert(t *testing.T) {
 	var duplicate *registry.ErrHashAlreadyRegistered
 	if pending != nil || !errors.As(err, &duplicate) || duplicate.Hash != hash {
 		t.Fatalf("duplicate = %v, %v", pending, err)
+	}
+}
+
+func TestGeneratorWatchesArtifactDirectory(t *testing.T) {
+	base := t.TempDir()
+
+	input, output := filepath.Join(base, "artifacts"), filepath.Join(base, "bindings")
+	if err := os.Mkdir(input, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(input, "Counter.json")
+	write := func(method string) {
+		t.Helper()
+
+		data := fmt.Sprintf(`{"abi":[{"type":"function","name":"%s","inputs":[],"outputs":[{"type":"uint256"}],"stateMutability":"view"}]}`, method)
+
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Rename(tmp, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("before")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"gen", "--dir", input, "--out", output, "--watch"})
+	}()
+
+	waitForMethod := func(method string) {
+		t.Helper()
+
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case err := <-done:
+				t.Fatalf("watch stopped before writing %s: %v", method, err)
+			case <-ctx.Done():
+				t.Fatalf("wait for %s: %v", method, ctx.Err())
+			case <-ticker.C:
+				generated, err := os.ReadFile(filepath.Join(output, "counter", "bindings.go"))
+				if err == nil && strings.Contains(string(generated), "func (r *Binding) "+method+"(") {
+					return
+				}
+			}
+		}
+	}
+
+	waitForMethod("Before")
+	write("after")
+	waitForMethod("After")
+	cancel()
+
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

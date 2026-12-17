@@ -187,3 +187,22 @@ func TestSQLiteStoreReopensPreparedAttempt(t *testing.T) {
 		t.Fatalf("recovered receipt = %v, %v", receipt, err)
 	}
 }
+
+func TestSQLiteJournalSchemaVersion(t *testing.T) {
+	db, store := openSQLite(t)
+	ctx := t.Context()
+
+	version, err := store.SchemaVersion(ctx)
+	if err != nil || version != 1 {
+		t.Fatalf("schema version = %d, %v", version, err)
+	}
+
+	if _, err := db.ExecContext(ctx, "DROP INDEX evmkit_entries_nonce"); err != nil {
+		t.Fatal(err)
+	}
+
+	version, err = store.SchemaVersion(ctx)
+	if err == nil || version != 0 {
+		t.Fatalf("incomplete schema version = %d, %v", version, err)
+	}
+}

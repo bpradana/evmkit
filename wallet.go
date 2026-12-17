@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -79,6 +81,17 @@ func (a *accountState) unlock() {
 
 // WithSigner creates a wallet backed by this client's shared state.
 func (c *Client) WithSigner(s Signer) *Wallet {
+	if _, memory := c.store.(*MemoryJournal); s != nil && c.cfg.Mode == "live" && memory {
+		c.volatileStoreWarning.Do(func() {
+			logger := c.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+
+			logger.Warn("evmkit transaction journal is in memory and is lost on restart", "chain_id", c.ChainID())
+		})
+	}
+
 	return &Wallet{
 		c:      c,
 		signer: s,
@@ -201,7 +214,23 @@ func submission(p *Pending) (*Pending, error) {
 		return nil, p.err
 	}
 
-	return p, p.err
+	return p, recoverableError(p, p.err)
+}
+
+func recoverableError(p *Pending, err error) error {
+	if p == nil || p.tx == nil || err == nil {
+		return err
+	}
+
+	var existing *SubmissionError
+	if errors.As(err, &existing) {
+		return err
+	}
+
+	return &SubmissionError{
+		Attempt: p,
+		Cause:   err,
+	}
 }
 
 // SendAndWait submits a transaction and waits using the client's confirmations.
@@ -220,7 +249,7 @@ func (w *Wallet) SendAndWait(ctx context.Context, tx Tx, opts ...TxOption) (*Rec
 		err = &TransactionError{
 			Hash:  p.tx.Hash(),
 			Nonce: p.tx.Nonce(),
-			Cause: err,
+			Cause: recoverableError(p, err),
 		}
 	}
 
@@ -247,7 +276,7 @@ func (w *Wallet) DeployCode(ctx context.Context, initCode []byte, opts ...TxOpti
 func (w *Wallet) Prepare(ctx context.Context, tx Tx, opts ...TxOption) (*types.Transaction, error) {
 	p := w.submit(ctx, tx, false, false, options(opts))
 	if p.err != nil {
-		return nil, p.err
+		return nil, recoverableError(p, p.err)
 	}
 
 	return p.tx, p.err
@@ -268,6 +297,10 @@ func (w *Wallet) submit(ctx context.Context, tx Tx, deploy, broadcast bool, o tx
 
 	if w.signer == nil {
 		return fail(ErrNoSigner)
+	}
+
+	if w.c.requireKeys && w.c.cfg.Mode == "live" && strings.TrimSpace(o.key) == "" {
+		return fail(ErrMissingKey)
 	}
 
 	if err := validateTx(tx, deploy); err != nil {
