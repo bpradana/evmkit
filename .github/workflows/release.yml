@@ -70,7 +70,7 @@ jobs:
         with:
           go-version: '1.26.x'
           check-latest: true
-      - uses: anchore/sbom-action/download-syft@43a17d6e7add2b5535efe4dcae9952337c479a93 # v0.20.11
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.36.0
       - name: Build and package
