@@ -4,7 +4,7 @@ go 1.26.0
 
 require github.com/ethereum/go-ethereum v1.17.11
 
-require go.yaml.in/yaml/v3 v3.0.5
+require go.yaml.in/yaml/v3 v3.0.6
 
 require (
 	github.com/pion/transport/v5 v5.0.0 // indirect
